@@ -4,7 +4,7 @@ const UNKNOWN_LANGUAGE_CODES = new Set(["", "und", "auto", "mul", "zxx"]);
 // Japanese and Korean text can legitimately be (almost) all Han characters,
 // so for these labels the declared language always wins over the content.
 const HAN_CAPABLE_LANGUAGE_CODES = new Set(["ja", "ko"]);
-// v42: creator-uploaded SRT/VTT/ASS captions can keep their styling markup
+// v43: creator-uploaded SRT/VTT/ASS captions can keep their styling markup
 // (<b>, <i>, <font color=...>, <c.colorE5E5E5>, {\an8}). YouTube draws it on
 // the original row, but once a translation row is appended the markup shows
 // up as literal text. Only well-known formatting tags are removed, so text
@@ -35,7 +35,7 @@ export function detectYouTubeChineseCaption(requestURL, body, options = {}) {
 		return { detected: true, reason: `language:${language || primaryLanguage}` };
 	}
 	const unknownLanguage = UNKNOWN_LANGUAGE_CODES.has(primaryLanguage);
-	// v42: only official captions may override their declared language by
+	// v43: only official captions may override their declared language by
 	// content; automatic and broadcast captions keep the v41 rule.
 	if (!unknownLanguage && (!allowMislabeled || HAN_CAPABLE_LANGUAGE_CODES.has(primaryLanguage))) {
 		return { detected: false, reason: `language:${language}` };
@@ -67,7 +67,7 @@ export function detectYouTubeChineseCaption(requestURL, body, options = {}) {
 		const detected = han >= 8 && kana <= 1 && hangul <= 1 && han / Math.max(letters, 1) >= 0.4;
 		return { detected, reason: detected ? "content" : "unknown" };
 	}
-	// v42: the track declares another language (creator picked the wrong
+	// v43: the track declares another language (creator picked the wrong
 	// label, e.g. a Chinese vlog uploaded as "English"), but the text itself is
 	// overwhelmingly Chinese. Use a much stricter bar than for unknown labels.
 	const mislabeled = han >= 20 && kana === 0 && hangul === 0 && han / Math.max(letters, 1) >= 0.7;
@@ -75,7 +75,7 @@ export function detectYouTubeChineseCaption(requestURL, body, options = {}) {
 }
 
 /**
- * v42: remove caption styling markup (HTML-like formatting tags, WebVTT
+ * v43: remove caption styling markup (HTML-like formatting tags, WebVTT
  * timestamp/class tags and ASS override blocks) from one caption line.
  */
 export function stripYouTubeFormattingTags(text) {
@@ -85,7 +85,32 @@ export function stripYouTubeFormattingTags(text) {
 }
 
 /**
- * v42: true when a "translation" is just the original line again, e.g. a
+ * v43: clean styling markup inside an untranslated (pass-through) body.
+ * Each paragraph or <s> segment keeps its own structure and timing; only the
+ * text changes, and it is re-escaped because XML.stringify writes text nodes
+ * verbatim. Returns the number of changed text nodes (0 = body untouched).
+ */
+export function stripYouTubeFormattingTagsInBody(body) {
+	let paragraphs = body?.timedtext?.body?.p;
+	paragraphs = Array.isArray(paragraphs) ? paragraphs : paragraphs ? [paragraphs] : [];
+	let changed = 0;
+	const clean = node => {
+		const text = node?.["#"];
+		if (typeof text !== "string" || (!text.includes("<") && !text.includes("{\\"))) return;
+		const cleaned = stripYouTubeFormattingTags(text);
+		if (cleaned === text) return;
+		node["#"] = escapeXMLText(cleaned);
+		changed += 1;
+	};
+	for (const paragraph of paragraphs) {
+		if (paragraph?.s) (Array.isArray(paragraph.s) ? paragraph.s : [paragraph.s]).forEach(clean);
+		else clean(paragraph);
+	}
+	return changed;
+}
+
+/**
+ * v43: true when a "translation" is just the original line again, e.g. a
  * Chinese line run through Google zh -> zh-CN, or a brand name / number that
  * has no translation. Whitespace, punctuation and letter case are ignored.
  */

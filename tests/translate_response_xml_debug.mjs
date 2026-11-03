@@ -99,7 +99,7 @@ assert.equal(
 	false,
 );
 
-// v42 helpers
+// v43 helpers
 assert.equal(stripYouTubeFormattingTags("<b>反正自己一个人带娃就很孤单</b>"), "反正自己一个人带娃就很孤单");
 assert.equal(stripYouTubeFormattingTags('<font color="#E5E5E5">Hi</font> <i>there</i>'), "Hi there");
 assert.equal(stripYouTubeFormattingTags("<c.colorE5E5E5>word</c><00:00:01.500> next"), "word next");

@@ -18,7 +18,7 @@ const bundles = { en: "en", cjk: "cjk", other: "other" };
 export default Object.entries(bundles).map(([name, profile]) =>
 	defineConfig({
 		name,
-		entry: { [`Translate.response.youtube-fix-v42-${name}`]: "./src/YouTube.Translate.response.js" },
+		entry: { [`Translate.response.youtube-fix-v43-${name}`]: "./src/YouTube.Translate.response.js" },
 		resolve: { alias: { "asr-profiles": path.join(projectRoot, "src/profiles", `${profile}.mjs`) } },
 		output: {
 			path: projectRoot,

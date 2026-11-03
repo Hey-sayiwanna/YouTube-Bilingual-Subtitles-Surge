@@ -45,7 +45,7 @@ async function runBundle(xml, lang = "en") {
 	const done = new Promise(resolve => { globalThis.$done = resolve; });
 	const log = console.log; const info = console.info; const warn = console.warn;
 	console.log = console.info = console.warn = () => {};
-	await import(`../Translate.response.youtube-fix-v42-en.bundle.js?${Math.random()}`);
+	await import(`../Translate.response.youtube-fix-v43-en.bundle.js?${Math.random()}`);
 	const output = await done;
 	console.log = log; console.info = info; console.warn = warn;
 	return { output, sent };
@@ -53,7 +53,7 @@ async function runBundle(xml, lang = "en") {
 
 for (const [name, xml] of [["ios-punctuated", body], ["web-word-timing", rawWeb]]) {
 	const { output, sent } = await runBundle(xml);
-	assert.equal(output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "42");
+	assert.equal(output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "43");
 	const cues = [].concat(XML.parse(output.body).timedtext.body.p).map(p => (p.s?.["#"] ?? p["#"] ?? "").split("\n"));
 	assert.ok(sent.length > 50, `${name}: translation requests sent`);
 	assert.ok(!sent.some(line => /\[|\]|>>|♪/u.test(line)), `${name}: no tag ever sent to Google: ${sent.filter(l => /\[|>>/.test(l)).slice(0, 3)}`);
