@@ -3,6 +3,8 @@ import XML from "../src/XML/XML.mjs";
 import {
 	disableYouTubeASRRollingWindow,
 	detectYouTubeChineseCaption,
+	isSameYouTubeCaptionText,
+	stripYouTubeFormattingTags,
 	ensureYouTubeTimedTextRows,
 	mergeYouTubeOfficialSentenceFragments,
 	measureYouTubeCaptionWidth,
@@ -95,6 +97,29 @@ assert.equal(
 		XML.parse(`<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body><p t="0">これは日本語の字幕です。今日は良い天気です。</p></body></timedtext>`),
 	).detected,
 	false,
+);
+
+// v42 helpers
+assert.equal(stripYouTubeFormattingTags("<b>反正自己一个人带娃就很孤单</b>"), "反正自己一个人带娃就很孤单");
+assert.equal(stripYouTubeFormattingTags('<font color="#E5E5E5">Hi</font> <i>there</i>'), "Hi there");
+assert.equal(stripYouTubeFormattingTags("<c.colorE5E5E5>word</c><00:00:01.500> next"), "word next");
+assert.equal(stripYouTubeFormattingTags("{\\an8}Top line"), "Top line");
+assert.equal(stripYouTubeFormattingTags("I <3 you, a < b > c"), "I <3 you, a < b > c");
+assert.equal(isSameYouTubeCaptionText("<b>反正自己一个人带娃就很孤单</b>", "反正自己一个人带娃就很孤单。"), true);
+assert.equal(isSameYouTubeCaptionText("Hello", "你好"), false);
+const longChinese = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body><p t="0">&lt;b&gt;反正自己一个人带娃就很孤单&lt;/b&gt;</p><p t="1">小孩子吃饱了还哭，要么是尿布要换了</p></body></timedtext>`;
+assert.deepEqual(detectYouTubeChineseCaption("https://www.youtube.com/api/timedtext?lang=en", XML.parse(longChinese), { allowMislabeled: true }), { detected: true, reason: "content-mislabeled:en" });
+assert.deepEqual(detectYouTubeChineseCaption("https://www.youtube.com/api/timedtext?lang=en", XML.parse(longChinese)), { detected: false, reason: "language:en" }, "without the official-caption flag the v41 rule is kept");
+assert.equal(detectYouTubeChineseCaption("https://www.youtube.com/api/timedtext?lang=ja", XML.parse(longChinese), { allowMislabeled: true }).detected, false, "ja labels are trusted");
+assert.equal(detectYouTubeChineseCaption("https://www.youtube.com/api/timedtext?lang=en", XML.parse(simplifiedChinese), { allowMislabeled: true }).detected, false, "short samples stay conservative");
+assert.equal(
+	detectYouTubeChineseCaption(
+		"https://www.youtube.com/api/timedtext?lang=en",
+		XML.parse(`<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body><p t="0">Today we visit 北京故宫博物院 and talk about the history of the Forbidden City in detail.</p></body></timedtext>`),
+		{ allowMislabeled: true },
+	).detected,
+	false,
+	"English with a few Chinese names is still translated",
 );
 
 const koreanOutput = await synthesize(korean, "YouTube", async (_method, text) => text.map(() => "你好"));
