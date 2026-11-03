@@ -1,16 +1,6 @@
 const ZERO_WIDTH_SPACE = "\u200b";
 const CHINESE_LANGUAGE_CODES = new Set(["zh", "cmn", "yue", "wuu", "nan", "hak", "gan", "hsn", "cdo"]);
 const UNKNOWN_LANGUAGE_CODES = new Set(["", "und", "auto", "mul", "zxx"]);
-// Japanese and Korean text can legitimately be (almost) all Han characters,
-// so for these labels the declared language always wins over the content.
-const HAN_CAPABLE_LANGUAGE_CODES = new Set(["ja", "ko"]);
-// v43: creator-uploaded SRT/VTT/ASS captions can keep their styling markup
-// (<b>, <i>, <font color=...>, <c.colorE5E5E5>, {\an8}). YouTube draws it on
-// the original row, but once a translation row is appended the markup shows
-// up as literal text. Only well-known formatting tags are removed, so text
-// such as "a < b" or "<3" is left alone.
-const FORMATTING_TAG_PATTERN = /<\/?(?:b|i|u|s|em|strong|font|span|c|v|ruby|rt|rp)(?:[\s.][^<>]*)?>|<\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?>/giu;
-const ASS_OVERRIDE_PATTERN = /\{\\[^{}]*\}/gu;
 
 /**
  * Detect a Chinese source track without looking at `tlang`.
@@ -19,8 +9,7 @@ const ASS_OVERRIDE_PATTERN = /\{\\[^{}]*\}/gu;
  * source `lang` and track name are authoritative. Text inspection is a
  * conservative fallback for tracks whose source language is missing/unknown.
  */
-export function detectYouTubeChineseCaption(requestURL, body, options = {}) {
-	const { allowMislabeled = false } = options;
+export function detectYouTubeChineseCaption(requestURL, body) {
 	let url;
 	try {
 		url = requestURL instanceof URL ? requestURL : new URL(requestURL);
@@ -34,25 +23,20 @@ export function detectYouTubeChineseCaption(requestURL, body, options = {}) {
 	if (CHINESE_LANGUAGE_CODES.has(primaryLanguage)) {
 		return { detected: true, reason: `language:${language || primaryLanguage}` };
 	}
-	const unknownLanguage = UNKNOWN_LANGUAGE_CODES.has(primaryLanguage);
-	// v43: only official captions may override their declared language by
-	// content; automatic and broadcast captions keep the v41 rule.
-	if (!unknownLanguage && (!allowMislabeled || HAN_CAPABLE_LANGUAGE_CODES.has(primaryLanguage))) {
+	if (!UNKNOWN_LANGUAGE_CODES.has(primaryLanguage)) {
 		return { detected: false, reason: `language:${language}` };
 	}
 
-	if (unknownLanguage) {
-		const trackName = (url.searchParams.get("name") ?? "").normalize("NFKC");
-		if (/(?:中文|简体|簡體|繁体|繁體|汉语|漢語|粤语|粵語|chinese|mandarin|cantonese)/iu.test(trackName)) {
-			return { detected: true, reason: "track-name" };
-		}
+	const trackName = (url.searchParams.get("name") ?? "").normalize("NFKC");
+	if (/(?:中文|简体|簡體|繁体|繁體|汉语|漢語|粤语|粵語|chinese|mandarin|cantonese)/iu.test(trackName)) {
+		return { detected: true, reason: "track-name" };
 	}
 
 	const timedTextBody = body?.timedtext?.body;
 	let paragraphs = timedTextBody?.p;
 	paragraphs = Array.isArray(paragraphs) ? paragraphs : paragraphs ? [paragraphs] : [];
 	const sample = paragraphs
-		.map(paragraph => stripYouTubeFormattingTags(readYouTubeTimedTextParagraph(paragraph).text))
+		.map(paragraph => readYouTubeTimedTextParagraph(paragraph).text)
 		.filter(text => text && text !== ZERO_WIDTH_SPACE)
 		.slice(0, 40)
 		.join("")
@@ -63,65 +47,8 @@ export function detectYouTubeChineseCaption(requestURL, body, options = {}) {
 	const hangul = characters.filter(character => /\p{Script=Hangul}/u.test(character)).length;
 	const latin = characters.filter(character => /\p{Script=Latin}/u.test(character)).length;
 	const letters = han + kana + hangul + latin;
-	if (unknownLanguage) {
-		const detected = han >= 8 && kana <= 1 && hangul <= 1 && han / Math.max(letters, 1) >= 0.4;
-		return { detected, reason: detected ? "content" : "unknown" };
-	}
-	// v43: the track declares another language (creator picked the wrong
-	// label, e.g. a Chinese vlog uploaded as "English"), but the text itself is
-	// overwhelmingly Chinese. Use a much stricter bar than for unknown labels.
-	const mislabeled = han >= 20 && kana === 0 && hangul === 0 && han / Math.max(letters, 1) >= 0.7;
-	return { detected: mislabeled, reason: mislabeled ? `content-mislabeled:${language}` : `language:${language}` };
-}
-
-/**
- * v43: remove caption styling markup (HTML-like formatting tags, WebVTT
- * timestamp/class tags and ASS override blocks) from one caption line.
- */
-export function stripYouTubeFormattingTags(text) {
-	const source = normalizeText(text);
-	if (!source.includes("<") && !source.includes("{\\")) return source;
-	return source.replace(FORMATTING_TAG_PATTERN, "").replace(ASS_OVERRIDE_PATTERN, "").replace(/[ \t]{2,}/gu, " ").trim();
-}
-
-/**
- * v43: clean styling markup inside an untranslated (pass-through) body.
- * Each paragraph or <s> segment keeps its own structure and timing; only the
- * text changes, and it is re-escaped because XML.stringify writes text nodes
- * verbatim. Returns the number of changed text nodes (0 = body untouched).
- */
-export function stripYouTubeFormattingTagsInBody(body) {
-	let paragraphs = body?.timedtext?.body?.p;
-	paragraphs = Array.isArray(paragraphs) ? paragraphs : paragraphs ? [paragraphs] : [];
-	let changed = 0;
-	const clean = node => {
-		const text = node?.["#"];
-		if (typeof text !== "string" || (!text.includes("<") && !text.includes("{\\"))) return;
-		const cleaned = stripYouTubeFormattingTags(text);
-		if (cleaned === text) return;
-		node["#"] = escapeXMLText(cleaned);
-		changed += 1;
-	};
-	for (const paragraph of paragraphs) {
-		if (paragraph?.s) (Array.isArray(paragraph.s) ? paragraph.s : [paragraph.s]).forEach(clean);
-		else clean(paragraph);
-	}
-	return changed;
-}
-
-/**
- * v43: true when a "translation" is just the original line again, e.g. a
- * Chinese line run through Google zh -> zh-CN, or a brand name / number that
- * has no translation. Whitespace, punctuation and letter case are ignored.
- */
-export function isSameYouTubeCaptionText(originText, transText) {
-	const comparable = text =>
-		stripYouTubeFormattingTags(text)
-			.normalize("NFKC")
-			.toLowerCase()
-			.replace(/[\s\p{P}\p{S}​]/gu, "");
-	const origin = comparable(originText);
-	return origin.length > 0 && origin === comparable(transText);
+	const detected = han >= 8 && kana <= 1 && hangul <= 1 && han / Math.max(letters, 1) >= 0.4;
+	return { detected, reason: detected ? "content" : "unknown" };
 }
 
 /**

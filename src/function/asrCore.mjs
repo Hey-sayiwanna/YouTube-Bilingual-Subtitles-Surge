@@ -135,11 +135,9 @@ export function extractASRWords(body, profile = GENERIC_PROFILE) {
 	const exactTiming = segments > 0 && explicitOffsets / Math.max(1, segments - visible.length) >= 0.5;
 
 	const words = [];
-	let previousSpeechDisplayEnd;
 	visible.forEach((item, index) => {
 		const nextStart = visible[index + 1]?.start;
-		const displayEnd = item.duration !== undefined ? item.start + item.duration : item.start + 3000;
-		let end = displayEnd;
+		let end = item.duration !== undefined ? item.start + item.duration : item.start + 3000;
 		if (nextStart !== undefined && nextStart > item.start) end = Math.min(end, nextStart);
 		if (end <= item.start) end = item.start + 1;
 
@@ -190,12 +188,7 @@ export function extractASRWords(body, profile = GENERIC_PROFILE) {
 		// patients help") is never deleted.
 		const previousSpeech = words.filter(word => !word.event).slice(-12);
 		const previousWords = previousSpeech.map(word => profile.normalize(word.text));
-		// Exact word offsets can distinguish spoken repetition from captions
-		// whose display windows overlap after the preceding speech has ended.
-		// (v39 rule; v43 restores it after the v41 import accidentally dropped
-		// it and compared against the clipped word end instead.)
-		const startsInsidePrevious = previousSpeech.length > 0 && item.start < previousSpeechDisplayEnd
-			&& (!exactTiming || item.start <= previousSpeech.at(-1).start);
+		const startsInsidePrevious = previousSpeech.length > 0 && item.start < previousSpeech.at(-1).end;
 		const currentWords = local.map(word => profile.normalize(word.text));
 		let overlap = 0;
 		for (let size = startsInsidePrevious ? Math.min(previousWords.length, currentWords.length - 1) : 0; size >= 3; size -= 1) {
@@ -211,9 +204,6 @@ export function extractASRWords(body, profile = GENERIC_PROFILE) {
 				: nextWordStart;
 			words.push({ text: word.text, start: word.start, end: Math.max(word.start + 1, wordEnd), event: false, template: item.paragraph });
 		});
-		// Keep the original display end: word timing above is clipped to the
-		// next paragraph and cannot establish whether two captions overlap.
-		if (local.length > overlap) previousSpeechDisplayEnd = displayEnd;
 	});
 
 	words.sort((left, right) => left.start - right.start);

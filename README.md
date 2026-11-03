@@ -21,11 +21,6 @@ https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surg
 
 ## 更新日志
 
-### 2026-11-04
-
-- **v43**：只改官方字幕的部分，自动字幕和电视广播字幕不受影响——去除作者上传字幕里的 `<b>`、`<i>`、`<font>`、`{\an8}` 等格式标签（中文字幕原样显示时也一样去除），不再显示成文字；官方字幕语言标错（比如中文视频标成英文）但内容明显是中文时，原样显示、不再重复翻译；译文和原文一样时（品牌名、数字等）只显示一行。
-- **v43**：修复 v41 引入的自动字幕滚动重复：v41 合并代码时误删了 v39 的判断，导致少数“下一行重复上一行开头”的滚动字幕会把同一句显示两遍，现已恢复。常规自动字幕的断句结果与 v41 完全一致。
-
 ### 2026-10-09
 
 - **v40-v41**：修复字幕中混杂【music】的问题
@@ -81,10 +76,8 @@ https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surg
 | `request.youtube-standalone-v18.bundle.js` | 当前仍在使用的 YouTube Player 请求脚本 |
 | `response.youtube-standalone-v18.bundle.js` | 当前仍在使用的 YouTube Player / GetWatch 响应脚本|
 | `Translate.response.youtube-fix-v24.bundle.js` ～ `v28.bundle.js` | 保留给仍在使用旧模块的用户做兼容 |
-| `Translate.response.youtube-fix-v43-en.bundle.js` | 当前英文字幕脚本（含英文模型、句中音乐清理、格式标签清理） |
-| `Translate.response.youtube-fix-v43-cjk.bundle.js` | 当前日语、韩语字幕脚本（含日韩模型） |
-| `Translate.response.youtube-fix-v43-other.bundle.js` | 当前其他语言字幕脚本（通用标准） |
-| `Translate.response.youtube-fix-v41-*.bundle.js` | 上一版，出问题时可把模块里的 script-path 改回 v41 回退 |
+| `Translate.response.youtube-fix-v40-en.bundle.js` | 当前英文字幕脚本（含英文模型及句中音乐清理） |
+| `Translate.response.youtube-fix-v39-cjk.bundle.js` | 当前日语、韩语字幕脚本（含日韩模型） |
 | `Translate.response.youtube-fix-v39-other.bundle.js` | 当前其他语言字幕脚本（无模型，通用标准） |
 | `src/function/asrCore.mjs` | 断句框架：取词、动态规划、时间轴、语言识别，以及通用标准 |
 | `src/function/asrSegmenter.mjs` | 载入全部模型的便捷入口，仅供测试和工具使用 |

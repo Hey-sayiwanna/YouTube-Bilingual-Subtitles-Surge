@@ -22,38 +22,18 @@ for (const marker of ["[music]", "[Music]", "[MUSIC]", "(music)"]) {
 const exactInlineMusic = `<p t="0" d="3000"><s>their</s><s t="250"> thick</s><s t="500"> winter</s><s t="750"> coats</s><s t="1000"> [music]</s><s t="1100"> help</s><s t="1350"> them</s><s t="1600"> conserve</s><s t="1850"> heat</s></p>`;
 assert.doesNotMatch(musicCaption(exactInlineMusic), /\[music\]/i, "exact segment offsets must also clean inline music");
 assert.doesNotMatch(musicCaption(`<p t="0" d="3000"><s>their thick winter coats [music]</s></p><p t="3000" d="3000"><s>help them conserve heat</s></p>`), /\[music\]/i, "continuous speech across paragraph boundaries must still merge");
-// v41 rules (see tests/asr_sound_tags_regression.mjs for the full matrix):
-// a cue that is only a sound tag stays as its own cue, while sound tags inside
-// speech (start, end, middle, after punctuation, any language) are removed.
-const cues = (paragraphs, options) => {
-	const body = XML.parse(`<timedtext><body>${paragraphs}</body></timedtext>`);
-	resegmentYouTubeASR(body, { languageHint: "en", ...options });
-	return [].concat(body.timedtext.body.p).map(p => p.s["#"]);
-};
 for (const paragraphs of [
 	`<p t="0" d="6000"><s>[Music]</s></p><p t="6000" d="6000"><s>their thick winter coats help them conserve heat</s></p>`,
-	`<p t="0" d="3000"><s>their thick winter coats</s></p><p t="3000" d="5000"><s>[Music]</s></p><p t="8000" d="3000"><s>help them conserve heat</s></p>`,
-]) {
-	const result = cues(paragraphs);
-	assert.ok(result.includes("[Music]"), `an independent [Music] cue must stay on its own: ${JSON.stringify(result)}`);
-	assert.ok(result.filter(text => text !== "[Music]").every(text => !/\[music\]/i.test(text)), "speech cues must not carry the tag");
-}
-for (const paragraphs of [
 	`<p t="0" d="6000"><s>[music] their thick winter coats help them conserve heat</s></p>`,
+	`<p t="0" d="3000"><s>their thick winter coats</s></p><p t="3000" d="5000"><s>[Music]</s></p><p t="8000" d="3000"><s>help them conserve heat</s></p>`,
 	`<p t="0" d="6000"><s>their thick winter coats help them conserve heat [music]</s></p>`,
 	`<p t="0" d="8000"><s>their thick winter coats</s><s t="4000"> [music]</s><s t="4500"> help them conserve heat</s></p>`,
 	`<p t="0" d="9000"><s>their thick winter coats</s><s t="1000"> [music]</s><s t="7000"> help them conserve heat</s></p>`,
 	`<p t="0" d="6500"><s>their thick winter coats, [music] help them conserve heat.</s></p>`,
-]) {
-	const text = musicCaption(paragraphs);
-	assert.doesNotMatch(text, /\[music\]/i, `opening, trailing, paused or punctuated inline music must be removed: ${text}`);
-	assert.match(text, /thick winter coats,? help them conserve heat/i, `speech must stay intact: ${text}`);
-}
+]) assert.match(musicCaption(paragraphs), /\[music\]/i, "opening, trailing, independent, paused or punctuated music must be preserved");
 assert.match(musicCaption(`<p t="0" d="6000"><s>they love music and listen every day</s></p>`), /love music and/, "spoken music is ordinary vocabulary");
-assert.doesNotMatch(musicCaption(`<p t="0" d="6000"><s>their thick winter coats [Applause] help them conserve heat</s></p>`), /\[Applause\]/, "v41 removes other inline sound tags too");
-const french = musicCaption(`<p t="0" d="6000"><s>leurs manteaux [music] les aident à conserver la chaleur</s></p>`, { languageHint: "fr" });
-assert.doesNotMatch(french, /\[music\]/, "v41 removes inline sound tags in every language");
-assert.match(french, /leurs manteaux les aident à conserver la chaleur/, "non-English speech stays intact");
+assert.match(musicCaption(`<p t="0" d="6000"><s>their thick winter coats [Applause] help them conserve heat</s></p>`), /\[Applause\]/, "other event rules are outside this fix");
+assert.match(musicCaption(`<p t="0" d="6000"><s>leurs manteaux [music] les aident à conserver la chaleur</s></p>`, { languageHint: "fr" }), /\[music\]/, "non-English captions must be unchanged");
 
 console.table = () => {};
 const { summary, report } = await import("./asr_segmenter_eval.mjs");

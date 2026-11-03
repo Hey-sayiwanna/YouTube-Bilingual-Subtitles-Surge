@@ -7,7 +7,7 @@ import pkg from "./package.json" with { type: "json" };
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
-// v40+ ships three independent bundles. They share all code and differ only in
+// v40 ships three independent bundles. They share all code and differ only in
 // which language models are compiled in (src/profiles/*.mjs):
 //   en    -> English model
 //   cjk   -> Japanese + Korean models
@@ -18,7 +18,7 @@ const bundles = { en: "en", cjk: "cjk", other: "other" };
 export default Object.entries(bundles).map(([name, profile]) =>
 	defineConfig({
 		name,
-		entry: { [`Translate.response.youtube-fix-v43-${name}`]: "./src/YouTube.Translate.response.js" },
+		entry: { [`Translate.response.youtube-fix-v41-${name}`]: "./src/YouTube.Translate.response.js" },
 		resolve: { alias: { "asr-profiles": path.join(projectRoot, "src/profiles", `${profile}.mjs`) } },
 		output: {
 			path: projectRoot,

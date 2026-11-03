@@ -8,20 +8,20 @@ const moduleRules = readFileSync(new URL("../YouTube.Bilingual.sgmodule", import
 	.filter(line => line.startsWith("DualSubs.AutoZH.TimedText.Translate.response"))
 	.map(line => ({
 		pattern: new RegExp(line.match(/pattern=([^,]+),/)[1]),
-		bundle: line.match(/script-path=\S*\/(Translate\.response\.youtube-fix-v43-[a-z]+\.bundle\.js)/)[1],
+		bundle: line.match(/script-path=\S*\/(Translate\.response\.youtube-fix-v41-[a-z]+\.bundle\.js)/)[1],
 	}));
 export function routeBundle(url) {
 	const matches = moduleRules.filter(rule => rule.pattern.test(url));
 	assert.equal(matches.length, 1, `exactly one timedtext rule must match ${url}, got ${matches.length}`);
 	return matches[0].bundle;
 }
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr&subtype=Translate"), "Translate.response.youtube-fix-v43-en.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&caps=asr&lang=en-GB&tlang=zh-Hans&subtype=Translate"), "Translate.response.youtube-fix-v43-en.bundle.js");
-assert.equal(routeBundle("https://m.youtube.com/api/timedtext?lang=ja&v=a&subtype=Translate"), "Translate.response.youtube-fix-v43-cjk.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=ko&subtype=Translate&kind=asr"), "Translate.response.youtube-fix-v43-cjk.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=es&tlang=en&subtype=Translate"), "Translate.response.youtube-fix-v43-other.bundle.js", "tlang=en must not route to the English bundle");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=eng&subtype=Translate"), "Translate.response.youtube-fix-v43-other.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&subtype=Translate"), "Translate.response.youtube-fix-v43-other.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr&subtype=Translate"), "Translate.response.youtube-fix-v41-en.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&caps=asr&lang=en-GB&tlang=zh-Hans&subtype=Translate"), "Translate.response.youtube-fix-v41-en.bundle.js");
+assert.equal(routeBundle("https://m.youtube.com/api/timedtext?lang=ja&v=a&subtype=Translate"), "Translate.response.youtube-fix-v41-cjk.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=ko&subtype=Translate&kind=asr"), "Translate.response.youtube-fix-v41-cjk.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=es&tlang=en&subtype=Translate"), "Translate.response.youtube-fix-v41-other.bundle.js", "tlang=en must not route to the English bundle");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=eng&subtype=Translate"), "Translate.response.youtube-fix-v41-other.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&subtype=Translate"), "Translate.response.youtube-fix-v41-other.bundle.js");
 assert.equal(moduleRules.filter(rule => rule.pattern.test("https://www.youtube.com/api/timedtext?v=a&lang=en")).length, 0, "requests without subtype=Translate are not touched");
 
 
@@ -107,7 +107,7 @@ const automatic = await runBundle({
 assert.match(automatic.translateRequestURL, /translate\.googleapis\.com/);
 assert.match(automatic.translateRequestURL, /[?&]sl=auto(?:&|$)/);
 assert.match(automatic.translateRequestURL, /[?&]tl=zh-CN(?:&|$)/);
-assert.equal(automatic.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "43");
+assert.equal(automatic.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "41");
 assert.equal(automatic.output.headers["X-Hey-Sayiwanna-Settings"], "standalone-no-boxjs");
 assert.equal(automatic.output.headers["X-Hey-Sayiwanna-ASR-Mode"], "asr-v41.0-ko");
 const automaticBody = XML.parse(automatic.output.body).timedtext.body;
@@ -192,7 +192,7 @@ const official = await runBundle({
 	body: plainOfficialSrv3,
 });
 
-assert.equal(official.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "43");
+assert.equal(official.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "41");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-ASR-Mode"], "unchanged");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-Broadcast-Mode"], "unchanged");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "official");
@@ -219,101 +219,6 @@ for (const [testName, language, body] of [
 	assert.equal(chinese.translateRequestURLs.length, 0, `${language} source must not send translation requests`);
 	assert.equal(chinese.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "chinese-pass-through");
 }
-
-// v43: a Chinese vlog whose creator labelled the uploaded caption track as
-// English (screenshot: "反正自己一个人带娃就很孤单" shown twice, second row with
-// literal <b>...</b>). It must pass through untouched and never hit Google.
-const mislabeledChineseSrv3 = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body><p t="0" d="3000">&lt;b&gt;反正自己一个人带娃就很孤单&lt;/b&gt;</p><p t="3000" d="3000">&lt;b&gt;小孩子吃饱了还哭，要么是尿布要换了&lt;/b&gt;</p></body></timedtext>`;
-for (const language of ["en", "es"]) {
-	const mislabeled = await runBundle({
-		url: `https://www.youtube.com/api/timedtext?v=mislabeled&lang=${language}&format=srv3&subtype=Translate`,
-		translation: () => {
-			throw new Error("mislabeled Chinese source must not call Google Translate");
-		},
-		testName: `v43-mislabeled-chinese-${language}`,
-		body: mislabeledChineseSrv3,
-	});
-	assert.equal(mislabeled.translateRequestURLs.length, 0, `lang=${language} Chinese content must not be translated`);
-	assert.equal(mislabeled.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "chinese-pass-through");
-	assert.equal(mislabeled.output.headers["X-Hey-Sayiwanna-Chinese-Source"], `content-mislabeled:${language}`);
-}
-
-// v43: styling markup in an ordinary official track is removed from both rows.
-const styledOfficialSrv3 = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body><p t="0" d="2000">&lt;b&gt;Hello there.&lt;/b&gt;</p><p t="2000" d="2000">&lt;font color="#ffff00"&gt;{\\an8}Look up!&lt;/font&gt;</p><p t="4000" d="2000">iPhone 17.</p><p t="9000" d="2000">I &lt;3 you, a &lt; b.</p></body></timedtext>`;
-const styledOfficial = await runBundle({
-	url: "https://www.youtube.com/api/timedtext?v=styled&lang=en&format=srv3&subtype=Translate",
-	translation: rows => {
-		assert.ok(rows.every(row => !/<\/?(?:b|font)\b/.test(row) && !row.includes("{\\")), `formatting tags must not be sent to Google: ${rows.join(" | ")}`);
-		return rows.map(row => (row === "iPhone 17." ? "iPhone 17。" : row === "Hello there." ? "<b>你好。</b>" : `译文:${row}`)).join("\r");
-	},
-	testName: "v43-styled-official",
-	body: styledOfficialSrv3,
-});
-assert.doesNotMatch(styledOfficial.output.body, /&lt;\/?(?:b|font)/, "no literal formatting tags may remain");
-assert.doesNotMatch(styledOfficial.output.body, /\{\\an8\}/, "ASS override tags must be removed");
-assert.match(styledOfficial.output.body, /Hello there\.&#x000A;你好。/);
-assert.match(styledOfficial.output.body, /Look up!&#x000A;译文:Look up!/);
-assert.match(styledOfficial.output.body, />iPhone 17\.</, "a translation identical to the original is not shown twice");
-assert.match(styledOfficial.output.body, /I &lt;3 you, a &lt; b\.&#x000A;/, "ordinary angle brackets are kept");
-assert.equal(styledOfficial.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "43");
-
-// v43: real capture (com.google.ios.youtube, lang=zh-CN). Chinese official
-// tracks are passed through untranslated, but every line was wrapped in
-// literal <b>...</b> that YouTube drew as text.
-const zhCnStyledSrv3 = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3">\n<body>\n<p t="0" d="2239">&lt;b&gt;当时家里还不是很同意我读这个大专 &lt;/b&gt;</p>\n<p t="8320" d="1879">&lt;b&gt;“你们专科生还是大学生吗？”&lt;/b&gt;</p>\n<p t="27000" d="719">&lt;b&gt;Hello 大家好&lt;/b&gt;</p>\n<p t="30000" d="719">&lt;b&gt;A &amp;amp; B&lt;/b&gt;</p>\n<p t="31000" d="500"><s>&lt;i&gt;分段&lt;/i&gt;</s><s t="200">字幕</s></p>\n</body>\n</timedtext>\n`;
-for (const language of ["zh-CN", "zh-Hans", "zh-TW"]) {
-	const zhStyled = await runBundle({
-		url: `https://www.youtube.com/api/timedtext?v=zh-styled&lang=${language}&fmt=srv3&subtype=Translate`,
-		translation: () => {
-			throw new Error("Chinese source must not call Google Translate");
-		},
-		testName: `v43-zh-styled-${language}`,
-		body: zhCnStyledSrv3,
-	});
-	const out = zhStyled.output.body;
-	assert.equal(zhStyled.translateRequestURLs.length, 0);
-	assert.equal(zhStyled.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "chinese-pass-through");
-	assert.equal(zhStyled.output.headers["X-Hey-Sayiwanna-Formatting-Tags"], "5");
-	assert.doesNotMatch(out, /&lt;\/?[bi]&gt;|<\/?[bi]>/, `${language}: no formatting tags may remain: ${out}`);
-	assert.match(out, /<p t="0" d="2239">当时家里还不是很同意我读这个大专<\/p>/);
-	assert.match(out, /<p t="8320" d="1879">“你们专科生还是大学生吗？”<\/p>/);
-	assert.match(out, /<p t="27000" d="719">Hello 大家好<\/p>/);
-	assert.match(out, /<p t="30000" d="719">A &amp;amp; B<\/p>/, "text is re-escaped, never written raw");
-	assert.match(out, /<s>分段<\/s><s t="200">字幕<\/s>/, "segment structure and timing are kept");
-	assert.doesNotMatch(out, /&#x000A;/, "Chinese pass-through stays a single row");
-	assert.ok(XML.parse(out).timedtext.body.p.length === 5, "output is still valid timedtext XML");
-}
-// v43 scope guard: an automatic Chinese track keeps the untouched pass-through.
-const zhAsrStyledSrv3 = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body><p t="0" d="2000" w="1"><s>&lt;b&gt;自动字幕&lt;/b&gt;</s></p></body></timedtext>`;
-const zhAsr = await runBundle({
-	url: "https://www.youtube.com/api/timedtext?v=zh-asr&kind=asr&lang=zh-CN&fmt=srv3&subtype=Translate",
-	translation: () => {
-		throw new Error("Chinese source must not call Google Translate");
-	},
-	testName: "v43-zh-asr-scope",
-	body: zhAsrStyledSrv3,
-});
-assert.equal(zhAsr.output.body, zhAsrStyledSrv3, "automatic Chinese captions are not touched by the official cleanup");
-
-// v43 scope guard: automatic and broadcast captions keep v41 behavior.
-const asrChineseLookingSrv3 = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><head><wp id="1" ap="6" ah="20" av="100" rc="2" cc="40"/></head><body><p t="0" d="3000" w="1"><s>反正自己一个人带娃就很孤单小孩子吃饱了还哭要么是尿布要换了</s></p></body></timedtext>`;
-const asrScope = await runBundle({
-	url: "https://www.youtube.com/api/timedtext?v=asr-scope&kind=asr&lang=en&format=srv3&subtype=Translate",
-	translation: rows => rows.join("\r"),
-	testName: "v43-asr-scope",
-	body: asrChineseLookingSrv3,
-});
-assert.notEqual(asrScope.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "chinese-pass-through", "ASR must not use the official mislabeled-Chinese rule");
-assert.ok(asrScope.translateRequestURLs.length > 0, "ASR keeps the v41 translation path");
-const broadcastTagSrv3 = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><head><ws id="1" mh="2" ju="0" sd="3"/><wp id="1" ap="6" ah="20" av="100" rc="2" cc="40"/></head><body><w t="0" id="1" wp="1" ws="1"/><p t="0" d="1900" w="1"><s>&lt;i&gt;Broadcast line&lt;/i&gt;</s></p></body></timedtext>`;
-const broadcastScope = await runBundle({
-	url: "https://www.youtube.com/api/timedtext?v=broadcast-scope&lang=en&name=CC1&format=srv3&subtype=Translate",
-	translation: rows => rows.map(row => `B:${row}`).join("\r"),
-	testName: "v43-broadcast-scope",
-	body: broadcastTagSrv3,
-});
-assert.equal(broadcastScope.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "broadcast");
-assert.match(broadcastScope.output.body, /&lt;i&gt;Broadcast line&lt;\/i&gt;&#x000A;B:&lt;i&gt;/, "broadcast text is not touched by the v43 official cleanup");
 
 const groupedOfficial = await runBundle({
 	url: "https://www.youtube.com/api/timedtext?v=official-fragments&lang=en&format=srv3&subtype=Translate",
@@ -577,8 +482,4 @@ console.log(JSON.stringify({
 	officialShortQueriesKeepOriginalBatching: "passed",
 	broadcastOversizedQueriesUnchanged: "passed",
 	hugeOfficialMismatchRecoveredLocally: "passed",
-	mislabeledChinesePassThrough: "passed",
-	formattingTagsStrippedAndDuplicatesHidden: "passed",
-	v43OnlyAffectsOfficialCaptions: "passed",
-	v43ChineseOfficialPassThroughCleaned: "passed",
 }, null, 2));
