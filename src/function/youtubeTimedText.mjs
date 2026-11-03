@@ -1384,6 +1384,44 @@ export function writeYouTubeTimedTextParagraph(paragraph, originText, transText,
 	return true;
 }
 
+// v42: creator-uploaded captions can wrap every line in styling markup
+// (<b>...</b>, <font color=...>, {\an8}). On an untranslated Chinese track
+// YouTube draws it as literal text. Only well-known formatting tags are
+// removed, so text such as "a < b" or "<3" is left alone.
+const FORMATTING_TAG_PATTERN = /<\/?(?:b|i|u|s|em|strong|font|span|c|v|ruby|rt|rp)(?:[\s.][^<>]*)?>|<\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d{1,3})?>/giu;
+const ASS_OVERRIDE_PATTERN = /\{\\[^{}]*\}/gu;
+
+export function stripYouTubeFormattingTags(text) {
+	const source = normalizeText(text);
+	if (!source.includes("<") && !source.includes("{\\")) return source;
+	return source.replace(FORMATTING_TAG_PATTERN, "").replace(ASS_OVERRIDE_PATTERN, "").replace(/[ \t]{2,}/gu, " ").trim();
+}
+
+/**
+ * v42: clean styling markup inside an untranslated (pass-through) body.
+ * Each paragraph or <s> segment keeps its own structure and timing; only the
+ * text changes, and it is re-escaped because XML.stringify writes text nodes
+ * verbatim. Returns the number of changed text nodes (0 = body untouched).
+ */
+export function stripYouTubeFormattingTagsInBody(body) {
+	let paragraphs = body?.timedtext?.body?.p;
+	paragraphs = Array.isArray(paragraphs) ? paragraphs : paragraphs ? [paragraphs] : [];
+	let changed = 0;
+	const clean = node => {
+		const text = node?.["#"];
+		if (typeof text !== "string" || (!text.includes("<") && !text.includes("{\\"))) return;
+		const cleaned = stripYouTubeFormattingTags(text);
+		if (cleaned === text) return;
+		node["#"] = escapeXMLText(cleaned);
+		changed += 1;
+	};
+	for (const paragraph of paragraphs) {
+		if (paragraph?.s) (Array.isArray(paragraph.s) ? paragraph.s : [paragraph.s]).forEach(clean);
+		else clean(paragraph);
+	}
+	return changed;
+}
+
 export function escapeXMLText(text) {
 	return normalizeText(text).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }

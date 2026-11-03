@@ -10,6 +10,7 @@ import {
 	ensureYouTubeTimedTextRows,
 	mergeYouTubeOfficialSentenceFragments,
 	readYouTubeTimedTextParagraph,
+	stripYouTubeFormattingTagsInBody,
 	shortenYouTubeBroadcastOverlaps,
 	splitYouTubeASRLongParagraphs,
 	splitYouTubeOfficialLongParagraphs,
@@ -41,7 +42,7 @@ const SETTINGS = Object.freeze({
 });
 
 Console.logLevel = "ALL";
-Console.warn("Hey-sayiwanna YouTube Translate FIX 41 active");
+Console.warn("Hey-sayiwanna YouTube Translate FIX 42 active");
 Console.warn("YouTube standalone settings active; BoxJs bypassed");
 
 (async () => {
@@ -52,17 +53,29 @@ Console.warn("YouTube standalone settings active; BoxJs bypassed");
 	const isAutomaticCaption = detectYouTubeAutomaticCaption(requestURL);
 	const isBroadcastCaption = !isAutomaticCaption && detectYouTubeBroadcastCaption(requestURL, body);
 	if (!body?.timedtext) {
-		Console.warn("YouTube FIX 41 skipped: response is not timedtext XML");
+		Console.warn("YouTube FIX 42 skipped: response is not timedtext XML");
 		return;
 	}
 	const chineseSource = detectYouTubeChineseCaption(requestURL, body);
 	if (chineseSource.detected) {
 		$response.headers = $response.headers ?? {};
-		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "41";
+		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "42";
 		$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 		$response.headers["X-Hey-Sayiwanna-Caption-Mode"] = "chinese-pass-through";
 		$response.headers["X-Hey-Sayiwanna-Chinese-Source"] = chineseSource.reason;
 		Console.info(`YouTube Chinese source detected; translation bypassed: ${chineseSource.reason}`);
+		// v42: the Chinese track is shown as-is, so styling markup on its lines
+		// (literal <b>...</b>) would be drawn as text. Remove only that markup.
+		// Explicit automatic tracks (kind=asr) are skipped; bodies without
+		// markup are not re-serialized and stay byte-for-byte unchanged.
+		if ((requestURL.searchParams.get("kind") ?? "").trim().toLowerCase() !== "asr") {
+			const cleanedNodes = stripYouTubeFormattingTagsInBody(body);
+			$response.headers["X-Hey-Sayiwanna-Formatting-Tags"] = String(cleanedNodes);
+			if (cleanedNodes) {
+				$response.body = XML.stringify(body);
+				Console.info(`YouTube v42 Chinese pass-through formatting cleanup: nodes=${cleanedNodes}`);
+			}
+		}
 		return;
 	}
 
@@ -157,7 +170,7 @@ Console.warn("YouTube standalone settings active; BoxJs bypassed");
 
 	$response.body = XML.stringify(body);
 	$response.headers = $response.headers ?? {};
-	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "41";
+	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "42";
 	$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 	$response.headers["X-Hey-Sayiwanna-ASR-Mode"] = asrMode;
 	$response.headers["X-Hey-Sayiwanna-Bundle"] = BUNDLE_ID;
@@ -249,7 +262,7 @@ async function googleTranslate(text) {
 		url: `https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=auto&tl=zh-CN&q=${encodeURIComponent(text.join("\r"))}`,
 		headers: {
 			Accept: "*/*",
-			"User-Agent": "Hey-sayiwanna-YouTube-Bilingual/41",
+			"User-Agent": "Hey-sayiwanna-YouTube-Bilingual/42",
 			Referer: "https://translate.google.com",
 		},
 		timeout: 15,

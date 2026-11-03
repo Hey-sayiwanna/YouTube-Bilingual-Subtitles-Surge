@@ -8,7 +8,7 @@ const moduleRules = readFileSync(new URL("../YouTube.Bilingual.sgmodule", import
 	.filter(line => line.startsWith("DualSubs.AutoZH.TimedText.Translate.response"))
 	.map(line => ({
 		pattern: new RegExp(line.match(/pattern=([^,]+),/)[1]),
-		bundle: line.match(/script-path=\S*\/(Translate\.response\.youtube-fix-v41-[a-z]+\.bundle\.js)/)[1],
+		bundle: line.match(/script-path=\S*\/(Translate\.response\.youtube-fix-v4[0-9][a-z]*-[a-z]+\.bundle\.js)/)[1],
 	}));
 export function routeBundle(url) {
 	const matches = moduleRules.filter(rule => rule.pattern.test(url));
@@ -19,9 +19,9 @@ assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=en&kind
 assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&caps=asr&lang=en-GB&tlang=zh-Hans&subtype=Translate"), "Translate.response.youtube-fix-v41-en.bundle.js");
 assert.equal(routeBundle("https://m.youtube.com/api/timedtext?lang=ja&v=a&subtype=Translate"), "Translate.response.youtube-fix-v41-cjk.bundle.js");
 assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=ko&subtype=Translate&kind=asr"), "Translate.response.youtube-fix-v41-cjk.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=es&tlang=en&subtype=Translate"), "Translate.response.youtube-fix-v41-other.bundle.js", "tlang=en must not route to the English bundle");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=eng&subtype=Translate"), "Translate.response.youtube-fix-v41-other.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&subtype=Translate"), "Translate.response.youtube-fix-v41-other.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=es&tlang=en&subtype=Translate"), "Translate.response.youtube-fix-v42zh-other.bundle.js", "tlang=en must not route to the English bundle");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=eng&subtype=Translate"), "Translate.response.youtube-fix-v42zh-other.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&subtype=Translate"), "Translate.response.youtube-fix-v42zh-other.bundle.js");
 assert.equal(moduleRules.filter(rule => rule.pattern.test("https://www.youtube.com/api/timedtext?v=a&lang=en")).length, 0, "requests without subtype=Translate are not touched");
 
 
@@ -219,6 +219,34 @@ for (const [testName, language, body] of [
 	assert.equal(chinese.translateRequestURLs.length, 0, `${language} source must not send translation requests`);
 	assert.equal(chinese.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "chinese-pass-through");
 }
+
+// v42 (minimal): real iOS request (com.google.ios.youtube, 2026-11-04,
+// caps=asr without kind=asr). A Chinese upload whose every line is wrapped in
+// literal <b>...</b> is passed through untranslated with the markup removed.
+const realURL = (extra) => `https://www.youtube.com/api/timedtext?v=0IAmHD_S2uY&ei=iRHqatTDD_vI3LUPncS7yA0&caps=asr&opi=112496729&xoaf=5&xowf=1&xospf=1&hl=zh-CN&ip=0.0.0.0&ipbits=0&expire=1793750009&sparams=ip%2Cipbits%2Cexpire%2Cv%2Cei%2Ccaps%2Copi%2Cxoaf&signature=A12B47FAFE87A2CE4FB09694F7D1829991CFF770.40FA5EE2C500CC4A3FC778C3F20487CF0A0DFF13&key=yt8${extra}&format=srv3&subtype=Translate`;
+const realZhBody = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3">\n<body>\n<p t="0" d="1559">&lt;b&gt;自己一个人带娃就很孤单&lt;/b&gt;</p>\n<p t="1559" d="2160">&lt;b&gt;就这样抱着他每天自言自语&lt;/b&gt;</p>\n<p t="3719" d="2241">&lt;b&gt;A &amp;amp; B &lt;/b&gt;</p>\n<p t="5960" d="500"><s>&lt;i&gt;分段&lt;/i&gt;</s><s t="200">字幕</s></p>\n</body>\n</timedtext>\n`;
+const noTranslate = () => {
+	throw new Error("Chinese source must not call Google Translate");
+};
+for (const language of ["zh-CN", "zh-Hans", "zh-TW"]) {
+	const zh = await runBundle({ url: realURL(`&lang=${language}`), translation: noTranslate, testName: `v42-zh-tags-${language}`, body: realZhBody });
+	assert.equal(zh.translateRequestURLs.length, 0);
+	assert.equal(zh.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "chinese-pass-through");
+	assert.equal(zh.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "42");
+	assert.equal(zh.output.headers["X-Hey-Sayiwanna-Formatting-Tags"], "4");
+	assert.doesNotMatch(zh.output.body, /&lt;\/?[bi]&gt;|<\/?[bi]>/, zh.output.body);
+	assert.match(zh.output.body, /<p t="0" d="1559">自己一个人带娃就很孤单<\/p><p t="1559" d="2160">就这样抱着他每天自言自语<\/p>/);
+	assert.match(zh.output.body, /<p t="3719" d="2241">A &amp;amp; B<\/p>/, "text is re-escaped, never written raw");
+	assert.match(zh.output.body, /<s>分段<\/s><s t="200">字幕<\/s>/, "segment structure and timing are kept");
+	assert.doesNotMatch(zh.output.body, /&#x000A;/, "still a single row");
+}
+// Chinese without markup: byte-for-byte unchanged (as v41).
+const zhPlain = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3">\n<body>\n<p t="0" d="3000">这是简体中文字幕，不需要再次翻译。</p>\n</body>\n</timedtext>\n`;
+const zhPlainRun = await runBundle({ url: realURL("&lang=zh-CN"), translation: noTranslate, testName: "v42-zh-plain", body: zhPlain });
+assert.equal(zhPlainRun.output.body, zhPlain);
+// Explicit automatic Chinese track: never touched (as v41).
+const zhAsr = await runBundle({ url: realURL("&kind=asr&lang=zh-CN"), translation: noTranslate, testName: "v42-zh-asr", body: realZhBody });
+assert.equal(zhAsr.output.body, realZhBody);
 
 const groupedOfficial = await runBundle({
 	url: "https://www.youtube.com/api/timedtext?v=official-fragments&lang=en&format=srv3&subtype=Translate",
@@ -482,4 +510,5 @@ console.log(JSON.stringify({
 	officialShortQueriesKeepOriginalBatching: "passed",
 	broadcastOversizedQueriesUnchanged: "passed",
 	hugeOfficialMismatchRecoveredLocally: "passed",
+	v42ChinesePassThroughTagsRemoved: "passed",
 }, null, 2));
