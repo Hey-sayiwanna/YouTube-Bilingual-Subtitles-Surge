@@ -21,6 +21,17 @@ https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surg
 
 ## 更新日志
 
+### 2026-11-22
+
+- **v43**：修复公共代理出口触发 Google 翻译 `302 -> www.google.com/sorry/index` 人机验证时的请求风暴问题：
+  1. 模块参数「翻译引擎」：`auto`（默认，谷歌优先，被谷歌限流后自动切换微软 Edge 翻译）/ `google`（只用谷歌）/ `microsoft`（只用微软），也可填 `自动` / `谷歌` / `微软`；
+  2. 模块参数「翻译出口策略」：只给字幕翻译请求指定一个策略组或节点（通过 `$httpClient` 的 `policy` 参数，不改动全局分流规则），默认 `跟随规则`（对其他用户无任何影响）；想让翻译与视频走同一节点，在自己的 Surge 模块参数里填视频所用的策略组名（如 `YouTube`）；名字不存在时自动退回按规则走；
+  3. `googleTranslate` 显式关闭自动重定向（`auto-redirect = false`），杜绝跟跳拉取 `sorry/index` HTML；
+  4. 并发数保持 v42 原样（自动 / 广播字幕最多 6 并发、超过 24 批才排队，官方字幕最多 4 并发）；识别到 HTTP `302/403/429/503` 或验证页立即熔断，被限流的批次不重试、不再二分拆小批次；微软也失败时本条字幕直接显示原文，不再反复重试；
+  5. 字幕请求里非中文原轨上的 `tlang=zh*`（YouTube「自动翻译 → 中文」或去广告模块的字幕翻译语言）会被去掉，取回原文再生成双语，避免把机翻中文再翻一遍；
+  6. 可在 Surge 最近请求的响应头里查看 `X-Hey-Sayiwanna-Translate-Provider`（实际用了哪个引擎）与 `X-Hey-Sayiwanna-Translate-Policy`。
+
+
 ### 2026-11-04
 
 - **v42**：去除原样播放的中文字幕里的 `<b>`、`<i>`、`<font>`、`{\an8}` 等格式标签，不再在画面里显示成文字；

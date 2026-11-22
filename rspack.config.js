@@ -7,18 +7,12 @@ import pkg from "./package.json" with { type: "json" };
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
-// v40 ships three independent bundles. They share all code and differ only in
-// which language models are compiled in (src/profiles/*.mjs):
-//   en    -> English model
-//   cjk   -> Japanese + Korean models
-//   other -> no model (generic standard for every other language)
-// YouTube.Bilingual.sgmodule routes each timedtext request by its lang= parameter.
-// v42 (minimal): only the "other" bundle changes. Chinese tracks (lang=zh*)
-// are always routed there, and the v42 fix only touches the Chinese
-// pass-through. The en / cjk bundles stay the committed v41 files untouched.
-// To rebuild them later, add them back here with their own new file names.
-const bundles = { other: "other" };
-const fileVersion = { other: "v42zh" };
+// v43 rebuilds all three language-routed bundles so bounded ASR/Broadcast
+// concurrency, auto-redirect=false on Google Translate, immediate rate-limit
+// circuit breaking (no bisect storm on HTTP 302/429 sorry/index), and
+// Microsoft Edge Translate automatic failover apply to en, cjk, and other.
+const bundles = { en: "en", cjk: "cjk", other: "other" };
+const fileVersion = { en: "v43", cjk: "v43", other: "v43" };
 
 export default Object.entries(bundles).map(([name, profile]) =>
 	defineConfig({
