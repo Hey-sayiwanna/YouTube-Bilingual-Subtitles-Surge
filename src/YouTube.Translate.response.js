@@ -50,7 +50,7 @@ const SCRIPT_ARGUMENTS = parseScriptArguments(typeof $argument === "string" ? $a
 Console.logLevel = SCRIPT_ARGUMENTS.LogLevel || "WARN";
 const TRANSLATE_ENGINE = normalizeTranslateEngine(SCRIPT_ARGUMENTS.Engine);
 const TRANSLATE_POLICY = normalizeTranslatePolicy(SCRIPT_ARGUMENTS.Policy);
-Console.warn(`Hey-sayiwanna YouTube Translate FIX 43 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
+Console.warn(`Hey-sayiwanna YouTube Translate FIX 45 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
 Console.warn("YouTube standalone settings active; BoxJs bypassed");
 
 let googleRateLimited = false;
@@ -77,13 +77,13 @@ let microsoftTokenPromise = null;
 	const isAutomaticCaption = detectYouTubeAutomaticCaption(requestURL);
 	const isBroadcastCaption = !isAutomaticCaption && detectYouTubeBroadcastCaption(requestURL, body);
 	if (!body?.timedtext) {
-		Console.warn("YouTube FIX 43 skipped: response is not timedtext XML");
+		Console.warn("YouTube FIX 45 skipped: response is not timedtext XML");
 		return;
 	}
 	const chineseSource = detectYouTubeChineseCaption(requestURL, body);
 	if (chineseSource.detected) {
 		$response.headers = $response.headers ?? {};
-		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "43";
+		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "45";
 		$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 		$response.headers["X-Hey-Sayiwanna-Caption-Mode"] = "chinese-pass-through";
 		$response.headers["X-Hey-Sayiwanna-Chinese-Source"] = chineseSource.reason;
@@ -198,7 +198,7 @@ let microsoftTokenPromise = null;
 
 	$response.body = XML.stringify(body);
 	$response.headers = $response.headers ?? {};
-	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "43";
+	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "45";
 	$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 	$response.headers["X-Hey-Sayiwanna-ASR-Mode"] = asrMode;
 	$response.headers["X-Hey-Sayiwanna-Bundle"] = BUNDLE_ID;

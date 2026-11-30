@@ -18,8 +18,27 @@ https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surg
 2. 使用上面的订阅地址安装本模块。
 3. 开启模块与 Surge MITM，安装并完全信任 Surge CA 证书，同时屏蔽 QUIC。
 4. 完全退出 YouTube 后重新打开，在字幕菜单中选择视频的原语言字幕。
+5. 同时使用 Maasea「Youtube (Music) Enhance」去广告模块时：Surge 对同一个请求只执行一个响应脚本，需要让本模块抢到 `get_watch` / `player`（本模块会在内部自动兼容执行去广告与后台播放）。调好顺序后，在 Surge「最近请求」里点开 `youtubei/v1/get_watch`，备注显示被 `DualSubs.AutoZH.PlayerGetWatch.response.proto` 修改即为生效；若显示 `youtube.response`，把本模块换到 Enhance 的另一侧再看。
+
+### 模块参数
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `自动开启字幕` | `true` | `true`：进入视频自动弹出原声双语字幕；`false`：只在手动点 `CC` 时显示双语 |
+| `去广告联动` | `auto` | `auto`：用 Surge 本机接口检测是否启用了 `Youtube (Music) Enhance`，没启用就纯本地运行、不联网；`off`：始终纯本地运行；`on`：始终联动 |
+| `翻译引擎` | `auto` | `auto`（谷歌优先，被限流后自动切微软）/ `google` / `microsoft`（也可填 `自动` / `谷歌` / `微软`） |
+| `翻译出口策略` | `跟随规则` | 只给字幕翻译请求指定策略组名（如 `YouTube`），名字不存在时自动退回按规则走 |
 
 ## 更新日志
+
+### 2026-11-30
+
+- **v45**：修复 iOS YouTube 20.x 进入视频不再自动弹出字幕、要手动点 `CC` 的问题：
+  1. 用新的起播脚本 `player-autocc.v45.js` 替换 2024 年的 `v18` 旧包：给每条音轨写入默认字幕轨（`defaultCaptionTrackIndex`），并处理 `get_watch` 接口与备用域名 `youtubei-att.googleapis.com`；
+  2. 默认挂载视频原声语言的字幕轨（外语视频不会被创作者上传的单语中文轨抢走），交给翻译脚本生成「原文 + 简中」；中文视频仍挂中文轨原样播放；
+  3. 新增模块参数「自动开启字幕」「去广告联动」（见上方「模块参数」）；
+  4. 翻译部分与自动字幕断句（v43 的谷歌限流熔断、切微软、翻译引擎与出口策略）原样保留，仅文件名改为 `v45`；
+  5. 清理 `v43` 之前的旧版文件；保留上一版 `v43` 的全部运行文件，给还没更新模块的设备过渡，下个版本再删除。
 
 ### 2026-11-22
 
@@ -80,15 +99,14 @@ https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surg
 | 文件 | 作用 |
 | --- | --- |
 | `YouTube.Bilingual.sgmodule` | 当前 Surge 模块安装入口，订阅地址保持不变 |
-| `force_translate_request.js` | 为 YouTube 字幕请求启用简中翻译 |
+| `force_translate_request.js` | 为 YouTube 字幕请求启用简中翻译，并去掉非中文原轨上的机翻 `tlang=zh*` |
 | `src/YouTube.Translate.response.js` | 当前字幕翻译与双语写回源码 |
 | `src/function/youtubeTimedText.mjs` | 自动字幕重组、两行显示、长句与时间处理 |
-| `request.youtube-standalone-v18.bundle.js` | 当前仍在使用的 YouTube Player 请求脚本 |
-| `response.youtube-standalone-v18.bundle.js` | 当前仍在使用的 YouTube Player / GetWatch 响应脚本|
-| `Translate.response.youtube-fix-v24.bundle.js` ～ `v28.bundle.js` | 保留给仍在使用旧模块的用户做兼容 |
-| `Translate.response.youtube-fix-v40-en.bundle.js` | 当前英文字幕脚本（含英文模型及句中音乐清理） |
-| `Translate.response.youtube-fix-v39-cjk.bundle.js` | 当前日语、韩语字幕脚本（含日韩模型） |
-| `Translate.response.youtube-fix-v39-other.bundle.js` | 当前其他语言字幕脚本（无模型，通用标准） |
+| `player-autocc.v45.js` | 当前的起播自动开字幕脚本（`player` / `get_watch`），源码 `src/YouTube.PlayerAutoCC.mjs` |
+| `Translate.response.youtube-fix-v45-en.bundle.js` | 当前英文字幕脚本（含英文模型） |
+| `Translate.response.youtube-fix-v45-cjk.bundle.js` | 当前日语、韩语字幕脚本（含日韩模型） |
+| `Translate.response.youtube-fix-v45-other.bundle.js` | 当前其他语言字幕脚本（无模型，含中文原样清理） |
+| `Translate.response.youtube-fix-v43-*.bundle.js`、`request/response.youtube-standalone-v18.bundle.js` | 上一版 v43 模块的运行文件，保留给还没更新模块的设备，下个版本删除 |
 | `src/function/asrCore.mjs` | 断句框架：取词、动态规划、时间轴、语言识别，以及通用标准 |
 | `src/function/asrSegmenter.mjs` | 载入全部模型的便捷入口，仅供测试和工具使用 |
 | `src/function/asrBoundaryModel.mjs` | 自动生成的标点模型权重，不要手改 |

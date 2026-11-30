@@ -1,18 +1,16 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "@rspack/cli";
 import rspack from "@rspack/core";
 import NodePolyfillPlugin from "node-polyfill-webpack-plugin";
-import pkg from "./package.json" with { type: "json" };
 
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
+const pkg = JSON.parse(readFileSync(path.join(projectRoot, "package.json"), "utf8"));
 
-// v43 rebuilds all three language-routed bundles so bounded ASR/Broadcast
-// concurrency, auto-redirect=false on Google Translate, immediate rate-limit
-// circuit breaking (no bisect storm on HTTP 302/429 sorry/index), and
-// Microsoft Edge Translate automatic failover apply to en, cjk, and other.
+// v45 rebuilds all three language-routed bundles alongside player-autocc.v45.js.
 const bundles = { en: "en", cjk: "cjk", other: "other" };
-const fileVersion = { en: "v43", cjk: "v43", other: "v43" };
+const fileVersion = { en: "v45", cjk: "v45", other: "v45" };
 
 export default Object.entries(bundles).map(([name, profile]) =>
 	defineConfig({

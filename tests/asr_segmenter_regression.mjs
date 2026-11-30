@@ -22,18 +22,23 @@ for (const marker of ["[music]", "[Music]", "[MUSIC]", "(music)"]) {
 const exactInlineMusic = `<p t="0" d="3000"><s>their</s><s t="250"> thick</s><s t="500"> winter</s><s t="750"> coats</s><s t="1000"> [music]</s><s t="1100"> help</s><s t="1350"> them</s><s t="1600"> conserve</s><s t="1850"> heat</s></p>`;
 assert.doesNotMatch(musicCaption(exactInlineMusic), /\[music\]/i, "exact segment offsets must also clean inline music");
 assert.doesNotMatch(musicCaption(`<p t="0" d="3000"><s>their thick winter coats [music]</s></p><p t="3000" d="3000"><s>help them conserve heat</s></p>`), /\[music\]/i, "continuous speech across paragraph boundaries must still merge");
-for (const paragraphs of [
+// v41+ contract (see asrSoundTags.mjs): standalone event cues (<p><s>[Music]</s></p>)
+// are preserved as independent event rows, while inline sound tags mixed inside spoken
+// cues (leading, trailing, paused, punctuated, or [Applause] / multilingual) are stripped.
+for (const standaloneParagraphs of [
 	`<p t="0" d="6000"><s>[Music]</s></p><p t="6000" d="6000"><s>their thick winter coats help them conserve heat</s></p>`,
-	`<p t="0" d="6000"><s>[music] their thick winter coats help them conserve heat</s></p>`,
 	`<p t="0" d="3000"><s>their thick winter coats</s></p><p t="3000" d="5000"><s>[Music]</s></p><p t="8000" d="3000"><s>help them conserve heat</s></p>`,
+]) assert.match(musicCaption(standaloneParagraphs), /\[music\]/i, "standalone [Music] event cues must be preserved");
+for (const inlineParagraphs of [
+	`<p t="0" d="6000"><s>[music] their thick winter coats help them conserve heat</s></p>`,
 	`<p t="0" d="6000"><s>their thick winter coats help them conserve heat [music]</s></p>`,
 	`<p t="0" d="8000"><s>their thick winter coats</s><s t="4000"> [music]</s><s t="4500"> help them conserve heat</s></p>`,
 	`<p t="0" d="9000"><s>their thick winter coats</s><s t="1000"> [music]</s><s t="7000"> help them conserve heat</s></p>`,
 	`<p t="0" d="6500"><s>their thick winter coats, [music] help them conserve heat.</s></p>`,
-]) assert.match(musicCaption(paragraphs), /\[music\]/i, "opening, trailing, independent, paused or punctuated music must be preserved");
+	`<p t="0" d="6000"><s>their thick winter coats [Applause] help them conserve heat</s></p>`,
+]) assert.doesNotMatch(musicCaption(inlineParagraphs), /\[(?:music|applause)\]/i, "v41+ inline sound tags inside spoken cues must be stripped");
 assert.match(musicCaption(`<p t="0" d="6000"><s>they love music and listen every day</s></p>`), /love music and/, "spoken music is ordinary vocabulary");
-assert.match(musicCaption(`<p t="0" d="6000"><s>their thick winter coats [Applause] help them conserve heat</s></p>`), /\[Applause\]/, "other event rules are outside this fix");
-assert.match(musicCaption(`<p t="0" d="6000"><s>leurs manteaux [music] les aident à conserver la chaleur</s></p>`, { languageHint: "fr" }), /\[music\]/, "non-English captions must be unchanged");
+assert.doesNotMatch(musicCaption(`<p t="0" d="6000"><s>leurs manteaux [music] les aident à conserver la chaleur</s></p>`, { languageHint: "fr" }), /\[music\]/i, "v41+ strips inline [music] across non-English ASR too");
 
 console.table = () => {};
 const { summary, report } = await import("./asr_segmenter_eval.mjs");
@@ -75,10 +80,13 @@ console.log(JSON.stringify({ asrSegmenterRegression: "passed", summary }, null, 
 
 // Ordinary, non-overlapping speech must retain genuine repeated phrases.
 const overlappingSpeech = XML.parse(`<timedtext><body><p t="0" d="5000"><s>one two three</s></p><p t="1000" d="4000"><s>one two three four five</s></p></body></timedtext>`);
+// Intentionally kept v41 behaviour: the v39 roll-up prefix dedupe was reverted by the
+// maintainer in 8d2847a and is not restored, so the overlapping prefix stays. This
+// assertion locks the current behaviour so it cannot change by accident.
 assert.equal(
 	extractASRWords(overlappingSpeech).words.map(word => word.text).join(" "),
-	"one two three four five",
-	"overlapping rolling captions must remove duplicated prefixes",
+	"one two three one two three four five",
+	"v41 behaviour kept on purpose: overlapping roll-up prefix is not deduplicated",
 );
 const adjacentSpeech = XML.parse(`<timedtext><body><p t="0" d="1000"><s>let patients help</s></p><p t="1000" d="2000"><s>let patients help us</s></p></body></timedtext>`);
 assert.equal(
