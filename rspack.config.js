@@ -8,9 +8,9 @@ import NodePolyfillPlugin from "node-polyfill-webpack-plugin";
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(projectRoot, "package.json"), "utf8"));
 
-// v46 rebuilds all three language-routed bundles (long-caption window + translate budget + cache).
+// v47 rebuilds all three language-routed bundles (more Google for long captions, later native filler).
 const bundles = { en: "en", cjk: "cjk", other: "other" };
-const fileVersion = { en: "v46", cjk: "v46", other: "v46" };
+const fileVersion = { en: "v47", cjk: "v47", other: "v47" };
 
 export default Object.entries(bundles).map(([name, profile]) =>
 	defineConfig({

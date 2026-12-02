@@ -15,13 +15,13 @@ export function routeBundle(url) {
 	assert.equal(matches.length, 1, `exactly one timedtext rule must match ${url}, got ${matches.length}`);
 	return matches[0].bundle;
 }
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr&subtype=Translate"), "Translate.response.youtube-fix-v46-en.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&caps=asr&lang=en-GB&tlang=zh-Hans&subtype=Translate"), "Translate.response.youtube-fix-v46-en.bundle.js");
-assert.equal(routeBundle("https://m.youtube.com/api/timedtext?lang=ja&v=a&subtype=Translate"), "Translate.response.youtube-fix-v46-cjk.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=ko&subtype=Translate&kind=asr"), "Translate.response.youtube-fix-v46-cjk.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=es&tlang=en&subtype=Translate"), "Translate.response.youtube-fix-v46-other.bundle.js", "tlang=en must not route to the English bundle");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=eng&subtype=Translate"), "Translate.response.youtube-fix-v46-other.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&subtype=Translate"), "Translate.response.youtube-fix-v46-other.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr&subtype=Translate"), "Translate.response.youtube-fix-v47-en.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&caps=asr&lang=en-GB&tlang=zh-Hans&subtype=Translate"), "Translate.response.youtube-fix-v47-en.bundle.js");
+assert.equal(routeBundle("https://m.youtube.com/api/timedtext?lang=ja&v=a&subtype=Translate"), "Translate.response.youtube-fix-v47-cjk.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=ko&subtype=Translate&kind=asr"), "Translate.response.youtube-fix-v47-cjk.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=es&tlang=en&subtype=Translate"), "Translate.response.youtube-fix-v47-other.bundle.js", "tlang=en must not route to the English bundle");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=eng&subtype=Translate"), "Translate.response.youtube-fix-v47-other.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&subtype=Translate"), "Translate.response.youtube-fix-v47-other.bundle.js");
 assert.equal(moduleRules.filter(rule => rule.pattern.test("https://www.youtube.com/api/timedtext?v=a&lang=en")).length, 0, "requests without subtype=Translate are not touched");
 
 
@@ -112,7 +112,7 @@ const automatic = await runBundle({
 assert.match(automatic.translateRequestURL, /translate\.googleapis\.com/);
 assert.match(automatic.translateRequestURL, /[?&]sl=auto(?:&|$)/);
 assert.match(automatic.translateRequestURL, /[?&]tl=zh-CN(?:&|$)/);
-assert.equal(automatic.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "46");
+assert.equal(automatic.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "47");
 assert.equal(automatic.output.headers["X-Hey-Sayiwanna-Settings"], "standalone-no-boxjs");
 assert.equal(automatic.output.headers["X-Hey-Sayiwanna-ASR-Mode"], "asr-v41.0-ko");
 const automaticBody = XML.parse(automatic.output.body).timedtext.body;
@@ -197,7 +197,7 @@ const official = await runBundle({
 	body: plainOfficialSrv3,
 });
 
-assert.equal(official.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "46");
+assert.equal(official.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "47");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-ASR-Mode"], "unchanged");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-Broadcast-Mode"], "unchanged");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "official");
@@ -237,7 +237,7 @@ for (const language of ["zh-CN", "zh-Hans", "zh-TW"]) {
 	const zh = await runBundle({ url: realURL(`&lang=${language}`), translation: noTranslate, testName: `v42-zh-tags-${language}`, body: realZhBody });
 	assert.equal(zh.translateRequestURLs.length, 0);
 	assert.equal(zh.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "chinese-pass-through");
-	assert.equal(zh.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "46");
+	assert.equal(zh.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "47");
 	assert.equal(zh.output.headers["X-Hey-Sayiwanna-Formatting-Tags"], "4");
 	assert.doesNotMatch(zh.output.body, /&lt;\/?[bi]&gt;|<\/?[bi]>/, zh.output.body);
 	assert.match(zh.output.body, /<p t="0" d="1559">自己一个人带娃就很孤单<\/p><p t="1559" d="2160">就这样抱着他每天自言自语<\/p>/);
@@ -579,7 +579,7 @@ console.log(JSON.stringify({
 		finishSorryTest = resolve;
 	});
 	globalThis.$done = value => finishSorryTest(value);
-	await import(`../Translate.response.youtube-fix-v46-en.bundle.js?test=v43-sorry-failover-${Date.now()}`);
+	await import(`../Translate.response.youtube-fix-v47-en.bundle.js?test=v43-sorry-failover-${Date.now()}`);
 	const sorryOutput = await sorryDone;
 	assert.ok(seenRequests.every(item => item.autoRedirect === false), "all translation requests must set auto-redirect=false");
 	const googleURLs = seenRequests.filter(item => item.url.includes("translate.googleapis.com")).map(item => item.url);
@@ -624,7 +624,7 @@ async function runEngineScenario({ argument, google = "ok", microsoft = "ok", po
 	let finish;
 	const done = new Promise(resolve => (finish = resolve));
 	globalThis.$done = value => finish(value);
-	await import(`../Translate.response.youtube-fix-v46-en.bundle.js?test=${testName}-${Date.now()}`);
+	await import(`../Translate.response.youtube-fix-v47-en.bundle.js?test=${testName}-${Date.now()}`);
 	const output = await done;
 	const count = pattern => seen.filter(item => pattern.test(item.url)).length;
 	return { output, seen, google: count(/translate\.googleapis\.com/), edgeAuth: count(/edge\.microsoft\.com/), microsoft: count(/microsofttranslator\.com/) };

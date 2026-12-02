@@ -22,6 +22,10 @@ function makeStore() {
 async function run({ url, body, store = null, googleDelay = 2, native = null, nativeDelay = 50, nativeStatus = 200, testName }) {
 	const sentRows = [];
 	const nativeURLs = [];
+	let active = 0;
+	let maxActive = 0;
+	const begun = Date.now();
+	let nativeAt = null;
 	globalThis.$environment = { "surge-version": "5.0" };
 	globalThis.$script = { startTime: Date.now() / 1000 };
 	globalThis.$argument = "";
@@ -33,12 +37,18 @@ async function run({ url, body, store = null, googleDelay = 2, native = null, na
 		get(request, callback) {
 			if (request.url.includes("/api/timedtext")) {
 				nativeURLs.push(request);
+				nativeAt = Date.now() - begun;
 				setTimeout(() => callback(null, { status: nativeStatus, headers: {} }, native ?? ""), nativeDelay);
 				return;
 			}
 			const rows = new URL(request.url).searchParams.get("q").split(/\r/);
 			sentRows.push(...rows);
-			setTimeout(() => callback(null, { status: 200, headers: {} }, JSON.stringify([[[rows.map(row => `译:${row}`).join("\r"), "src", null, null]]])), googleDelay);
+			active += 1;
+			maxActive = Math.max(maxActive, active);
+			setTimeout(() => {
+				active -= 1;
+				callback(null, { status: 200, headers: {} }, JSON.stringify([[[rows.map(row => `译:${row}`).join("\r"), "src", null, null]]]));
+			}, googleDelay);
 		},
 		post(request, callback) {
 			callback(new Error(`unexpected POST ${request.url}`));
@@ -48,13 +58,13 @@ async function run({ url, body, store = null, googleDelay = 2, native = null, na
 	const done = new Promise(resolve => (finish = resolve));
 	globalThis.$done = value => finish(value);
 	const started = Date.now();
-	await import(`../Translate.response.youtube-fix-v46-en.bundle.js?test=${testName}-${Date.now()}`);
+	await import(`../Translate.response.youtube-fix-v47-en.bundle.js?test=${testName}-${Date.now()}`);
 	const output = await done;
 	const elapsed = Date.now() - started;
 	const cues = [].concat(XML.parse(output.body).timedtext.body.p ?? []);
 	const google = (output.body.match(/&#x000A;译:/gu) ?? []).length;
 	const nativeLines = (output.body.match(/&#x000A;官方机翻/gu) ?? []).length;
-	return { output, cues, google, nativeLines, sentRows, nativeURLs, elapsed, header: output.headers["X-Hey-Sayiwanna-Caption-Fill"] };
+	return { output, cues, google, nativeLines, sentRows, nativeURLs, nativeAt, maxActive, elapsed, header: output.headers["X-Hey-Sayiwanna-Caption-Fill"] };
 }
 
 // 1) Long caption, fast Google: everything by Google, native fetched in parallel but unused.
@@ -63,13 +73,9 @@ async function run({ url, body, store = null, googleDelay = 2, native = null, na
 	assert.equal(r.cues.length, 1500);
 	assert.equal(r.google, 1500);
 	assert.equal(r.nativeLines, 0);
-	assert.equal(r.nativeURLs.length, 1, "native Chinese prefetched for a caption longer than 40 minutes");
-	const nativeURL = new URL(r.nativeURLs[0].url);
-	assert.equal(nativeURL.searchParams.get("tlang"), "zh-Hans");
-	assert.equal(nativeURL.searchParams.get("subtype"), "HeySayiwannaNativeZH");
-	assert.equal(nativeURL.searchParams.get("v"), "long1");
-	assert.ok(!Object.keys(r.nativeURLs[0].headers).some(name => name.toLowerCase() === "accept-encoding"));
-	assert.match(r.header, /google=1500\/1500; cached=0; new=1500; native=0\(off|unused\)?/);
+	await new Promise(resolve => setTimeout(resolve, 2700));
+	assert.equal(r.nativeURLs.length, 0, "Google finished before 2.5 s → YouTube's Chinese is never requested");
+	assert.match(r.header, /google=1500\/1500; cached=0; new=1500; native=0\(unused\)/);
 	console.log("PASS: long caption, fast Google", r.header, `${r.elapsed}ms`);
 }
 
@@ -91,6 +97,12 @@ let slowStore;
 	const lastGoogle = r.output.body.lastIndexOf("译:");
 	assert.ok(lastGoogle < firstNative, "Google covers the beginning, YouTube's Chinese the rest");
 	assert.match(r.header, /deadline=hit/);
+	assert.equal(r.nativeURLs.length, 1, "native Chinese requested for a long caption Google cannot finish in time");
+	const nativeURL = new URL(r.nativeURLs[0].url);
+	assert.equal(nativeURL.searchParams.get("tlang"), "zh-Hans");
+	assert.equal(nativeURL.searchParams.get("subtype"), "HeySayiwannaNativeZH");
+	assert.equal(nativeURL.searchParams.get("v"), "slow1");
+	assert.ok(!Object.keys(r.nativeURLs[0].headers).some(name => name.toLowerCase() === "accept-encoding"));
 	console.log("PASS: slow Google filled seamlessly", r.header, `${r.elapsed}ms`);
 
 	// next load of the same video: cached Google lines + more Google, still no user action
@@ -138,8 +150,8 @@ let slowStore;
 //    Chinese of the native cues that fall inside it, in order, without repeats.
 {
 	const words = i => ["we", "talked", "about", `topic${i + 1}`, "for", "a", "while", "today"];
-	const asr = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><head><wp id="1" ap="6" ah="20" av="100" rc="2" cc="40"/></head><body>${Array.from({ length: 1400 }, (_, i) => `<p t="${i * 2000}" d="1900" w="1">${words(i).map((w, k) => `<s${k ? ` t="${k * 230}"` : ""}>${k ? " " : ""}${w}</s>`).join("")}</p>`).join("")}</body></timedtext>`;
-	const native = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body>${Array.from({ length: 1400 }, (_, i) => `<p t="${i * 2000}" d="1900">话题${i + 1}聊了一会儿</p>`).join("")}</body></timedtext>`;
+	const asr = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><head><wp id="1" ap="6" ah="20" av="100" rc="2" cc="40"/></head><body>${Array.from({ length: 1400 }, (_, i) => `<p t="${i * 2700}" d="1900" w="1">${words(i).map((w, k) => `<s${k ? ` t="${k * 230}"` : ""}>${k ? " " : ""}${w}</s>`).join("")}</p>`).join("")}</body></timedtext>`;
+	const native = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body>${Array.from({ length: 1400 }, (_, i) => `<p t="${i * 2700}" d="1900">话题${i + 1}聊了一会儿</p>`).join("")}</body></timedtext>`;
 	const r = await run({ url: "https://www.youtube.com/api/timedtext?v=asr1&lang=en&kind=asr&format=srv3&subtype=Translate", body: asr, native, googleDelay: 2200, testName: "asr-native" });
 	assert.ok(r.elapsed < 6500, `ASR long caption in time, took ${r.elapsed}ms`);
 	const parsed = [].concat(XML.parse(r.output.body).timedtext.body.p ?? []);
@@ -153,5 +165,38 @@ let slowStore;
 	console.log(`PASS: ASR re-segmented cues filled (${r.header}, cues=${parsed.length}, ${r.elapsed}ms)`);
 }
 
-console.log("PASS: v46 long captions (budget + YouTube Chinese fill + cache)");
+// 7) v47: official captions keep 4 concurrent Google requests (long ones too),
+//    and YouTube's Chinese is requested only after ~2.5 s (does not compete with video start).
+{
+	const long = await run({ url: "https://www.youtube.com/api/timedtext?v=conc1&lang=en&format=srv3&subtype=Translate", body: official(1500, 3400), native: nativeChinese(1500, 3400), googleDelay: 800, testName: "long-concurrency" });
+	assert.equal(long.maxActive, 4, `long official concurrency stays 4, got ${long.maxActive}`);
+	assert.ok(long.nativeAt >= 2400, `native request must wait ~2.5 s, sent after ${long.nativeAt}ms`);
+	const short = await run({ url: "https://www.youtube.com/api/timedtext?v=conc2&lang=en&format=srv3&subtype=Translate", body: official(700, 3000), googleDelay: 300, testName: "short-concurrency" });
+	assert.equal(short.maxActive, 4, `short official concurrency unchanged, got ${short.maxActive}`);
+	console.log(`PASS: concurrency long=${long.maxActive} short=${short.maxActive}, native sent at ${long.nativeAt}ms`);
+}
+
+// 8) v47: short cues between two native lines still get Chinese (largest time overlap).
+{
+	const own = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body>${Array.from({ length: 2000 }, (_, i) => `<p t="${i * 2000}" d="900">Short line ${i + 1}.</p>`).join("")}</body></timedtext>`;
+	// native cues every 4 s, 3.9 s long: every second own cue gets no midpoint
+	const native = `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body>${Array.from({ length: 1000 }, (_, i) => `<p t="${i * 4000}" d="3900">中文第${i + 1}句</p>`).join("")}</body></timedtext>`;
+	const r = await run({ url: "https://www.youtube.com/api/timedtext?v=gap1&lang=en&format=srv3&subtype=Translate", body: own, native, googleDelay: 2600, testName: "gap-fill" });
+	const parsed = [].concat(XML.parse(r.output.body).timedtext.body.p ?? []);
+	const withChinese = parsed.filter(p => /译:|中文第/u.test(JSON.stringify(p))).length;
+	assert.equal(withChinese, parsed.length, `every cue has Chinese (${withChinese}/${parsed.length})`);
+	console.log(`PASS: gap fill (${r.header})`);
+}
+
+// 9) v47: under an hour → all Google, however long it takes; YouTube's Chinese is never requested.
+{
+	const r = await run({ url: "https://www.youtube.com/api/timedtext?v=under1h&lang=en&format=srv3&subtype=Translate", body: official(1000, 3400), native: nativeChinese(1000, 3400), googleDelay: 2200, testName: "under-hour-slow" });
+	await new Promise(resolve => setTimeout(resolve, 1700));
+	assert.equal(r.nativeURLs.length, 0, "no YouTube Chinese under an hour");
+	assert.match(r.header, /google=1000\/1000; cached=0; new=1000; native=0\(off\); deadline=ok/);
+	assert.ok(r.elapsed > 5500, `waited for Google past the long-caption limit (${r.elapsed}ms)`);
+	console.log(`PASS: under an hour all Google (${r.header}, ${r.elapsed}ms)`);
+}
+
+console.log("PASS: v47 two paths (under 1 h all Google; 1 h+ budget + YouTube Chinese fill + cache)");
 process.exit(0);

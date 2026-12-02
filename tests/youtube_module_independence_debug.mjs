@@ -5,13 +5,13 @@ const repository = "Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge";
 const moduleSource = await readFile("YouTube.Bilingual.sgmodule", "utf8");
 const runtimeBundles = [
 	"player-autocc.v45.js",
-	"Translate.response.youtube-fix-v46-en.bundle.js",
-	"Translate.response.youtube-fix-v46-cjk.bundle.js",
-	"Translate.response.youtube-fix-v46-other.bundle.js",
+	"Translate.response.youtube-fix-v47-en.bundle.js",
+	"Translate.response.youtube-fix-v47-cjk.bundle.js",
+	"Translate.response.youtube-fix-v47-other.bundle.js",
 ];
 
-assert.match(moduleSource, /#!name=YouTube 自动简中双语字幕 v46/);
-assert.match(moduleSource, /#!version=46\.0/);
+assert.match(moduleSource, /#!name=YouTube 自动简中双语字幕 v47/);
+assert.match(moduleSource, /#!version=47\.0/);
 assert.match(moduleSource, /^#!arguments=自动开启字幕:true,去广告联动:auto,翻译引擎:auto,翻译出口策略:跟随规则$/m);
 assert.doesNotMatch(moduleSource, /^\[Rule\]/m);
 assert.equal((moduleSource.match(/&Engine=\{\{\{翻译引擎\}\}\}&Policy=\{\{\{翻译出口策略\}\}\}/g) ?? []).length, 3, "all three translate response scripts receive Engine and Policy");
@@ -23,19 +23,19 @@ assert.match(moduleSource, new RegExp(`${repository}/main/player-autocc\\.v45\\.
 assert.match(moduleSource, new RegExp(`${repository}/main/force_translate_request\\.js`));
 assert.match(moduleSource, /youtubei\(\?:-att\)\?\\\.googleapis\\\.com/);
 
-const bundleFile = { en: "v46-en", cjk: "v46-cjk", other: "v46-other" };
+const bundleFile = { en: "v47-en", cjk: "v47-cjk", other: "v47-other" };
 for (const name of ["en", "cjk", "other"]) {
 	assert.ok(moduleSource.includes(`${repository}@main/Translate.response.youtube-fix-${bundleFile[name]}.bundle.js`), name);
 }
 
-// Transition policy: keep exactly the previous release (v45 module = v45 translate bundles + player-autocc.v45.js)
+// Transition policy: keep exactly the previous release (v46 module = v46 translate bundles + player-autocc.v45.js)
 // so devices that have not refreshed the module yet keep working; everything older is removed.
 const rootEntries = await readdir(".");
-for (const keep of ["Translate.response.youtube-fix-v45-en.bundle.js", "Translate.response.youtube-fix-v45-cjk.bundle.js", "Translate.response.youtube-fix-v45-other.bundle.js", "player-autocc.v45.js"]) {
+for (const keep of ["Translate.response.youtube-fix-v46-en.bundle.js", "Translate.response.youtube-fix-v46-cjk.bundle.js", "Translate.response.youtube-fix-v46-other.bundle.js", "player-autocc.v45.js"]) {
 	assert.ok(rootEntries.includes(keep), `previous-release file kept for not-yet-updated devices: ${keep}`);
 }
 for (const entry of rootEntries) {
-	assert.doesNotMatch(entry, /youtube-fix-v(?:[1-3]\d|4[0-4])-|standalone-v\d+/, `pre-v45 bundle must be removed: ${entry}`);
+	assert.doesNotMatch(entry, /youtube-fix-v(?:[1-3]\d|4[0-5])-|standalone-v\d+/, `pre-v46 bundle must be removed: ${entry}`);
 }
 assert.deepEqual(await readdir("vendor/dualsubs-youtube-v1.5.11"), ["LICENSE"], "only the DualSubs license is kept (attribution)");
 assert.match(await readFile("THIRD_PARTY_NOTICES.md", "utf8"), /DualSubs YouTube/);
@@ -48,7 +48,7 @@ for (const path of runtimeBundles) {
 
 for (const name of ["en", "cjk", "other"]) {
 	const translateBundle = await readFile(`Translate.response.youtube-fix-${bundleFile[name]}.bundle.js`, "utf8");
-	assert.match(translateBundle, /Hey-sayiwanna YouTube Translate FIX 46 active/);
+	assert.match(translateBundle, /Hey-sayiwanna YouTube Translate FIX 47 active/);
 	assert.match(translateBundle, /YouTube v46 caption plan/);
 	assert.match(translateBundle, /HeySayiwannaNativeZH/);
 	assert.match(translateBundle, /YouTube standalone settings active; BoxJs bypassed/);
@@ -70,4 +70,4 @@ for (const name of ["en", "cjk", "other"]) {
 	assert.equal(hasCjkModel, name === "cjk", `${name}: Japanese/Korean model presence`);
 }
 
-console.log("PASS: v46 module layout, cleanup invariants, and runtime bundles verified");
+console.log("PASS: v47 module layout, cleanup invariants, and runtime bundles verified");

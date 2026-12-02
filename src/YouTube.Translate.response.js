@@ -45,9 +45,15 @@ const SETTINGS = Object.freeze({
 	// translation of the same track (one extra request, started in parallel for
 	// captions longer than NativePrefetchMinutes). Google results are cached per
 	// track, so later loads of the same video show more Google-quality lines.
-	TranslateBudgetMs: 5000,
+	TranslateBudgetMs: 5500,
 	NativeExtraWaitMs: 1200,
-	NativePrefetchMinutes: 40,
+	// v47: two paths. Captions shorter than LongCaptionMinutes are translated
+	// by Google completely, with no time limit and no YouTube Chinese (same as
+	// v45). Only longer captions use the time limit + YouTube Chinese filler,
+	// whose request starts NativeStartDelayMs later so it does not compete with
+	// the first video data (and is skipped if Google is already done).
+	LongCaptionMinutes: 60,
+	NativeStartDelayMs: 2500,
 	CacheKey: "HeySayiwanna.YouTubeBilingual.v46.captionCache",
 	CacheMaxTracks: 8,
 	CacheMaxChars: 400000,
@@ -64,7 +70,7 @@ Console.logLevel = SCRIPT_ARGUMENTS.LogLevel || "WARN";
 const TRANSLATE_ENGINE = normalizeTranslateEngine(SCRIPT_ARGUMENTS.Engine);
 const TRANSLATE_POLICY = normalizeTranslatePolicy(SCRIPT_ARGUMENTS.Policy);
 const TRANSLATE_DEADLINE_AT = SCRIPT_STARTED_AT + SETTINGS.TranslateBudgetMs;
-Console.warn(`Hey-sayiwanna YouTube Translate FIX 46 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
+Console.warn(`Hey-sayiwanna YouTube Translate FIX 47 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
 Console.warn("YouTube standalone settings active; BoxJs bypassed");
 
 let googleRateLimited = false;
@@ -76,6 +82,8 @@ let policyUsable = Boolean(TRANSLATE_POLICY);
 let microsoftEdgeToken = "";
 let microsoftTokenPromise = null;
 let translateDeadlineHit = false;
+let longCaption = false;
+let googleFinished = false;
 
 (async () => {
 	googleRateLimited = false;
@@ -93,13 +101,13 @@ let translateDeadlineHit = false;
 	const isAutomaticCaption = detectYouTubeAutomaticCaption(requestURL);
 	const isBroadcastCaption = !isAutomaticCaption && detectYouTubeBroadcastCaption(requestURL, body);
 	if (!body?.timedtext) {
-		Console.warn("YouTube FIX 46 skipped: response is not timedtext XML");
+		Console.warn("YouTube FIX 47 skipped: response is not timedtext XML");
 		return;
 	}
 	const chineseSource = detectYouTubeChineseCaption(requestURL, body);
 	if (chineseSource.detected) {
 		$response.headers = $response.headers ?? {};
-		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "46";
+		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "47";
 		$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 		$response.headers["X-Hey-Sayiwanna-Caption-Mode"] = "chinese-pass-through";
 		$response.headers["X-Hey-Sayiwanna-Chinese-Source"] = chineseSource.reason;
@@ -115,8 +123,12 @@ let translateDeadlineHit = false;
 		return;
 	}
 
-	// v46: long caption → fetch YouTube's own Chinese translation in parallel, as a filler.
-	const nativePromise = captionLastStart(body) >= SETTINGS.NativePrefetchMinutes * 60000 ? fetchNativeChineseCaption(requestURL) : null;
+	// v47: only captions of an hour or more take the long path (time limit +
+	// YouTube's own Chinese as a filler); shorter ones are all Google.
+	longCaption = captionLastStart(body) >= SETTINGS.LongCaptionMinutes * 60000;
+	googleFinished = false;
+	// skipped entirely when Google is already done by then
+	const nativePromise = longCaption ? delay(SETTINGS.NativeStartDelayMs).then(() => (googleFinished ? null : fetchNativeChineseCaption(requestURL))) : null;
 
 	ensureYouTubeTimedTextRows(body, 2);
 	let asrMode = "unchanged";
@@ -209,6 +221,7 @@ let translateDeadlineHit = false;
 		sentTranslation = pendingResult.rows;
 	}
 	if (!Array.isArray(sentTranslation)) sentTranslation = [];
+	if (pendingResult.complete && !translateDeadlineHit) googleFinished = true;
 	let newlyTranslated = 0;
 	pending.forEach((position, offset) => {
 		const value = normalizeTranslation(sentTranslation[offset]);
@@ -264,7 +277,7 @@ let translateDeadlineHit = false;
 
 	$response.body = XML.stringify(body);
 	$response.headers = $response.headers ?? {};
-	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "46";
+	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "47";
 	$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 	$response.headers["X-Hey-Sayiwanna-ASR-Mode"] = asrMode;
 	$response.headers["X-Hey-Sayiwanna-Bundle"] = BUNDLE_ID;
@@ -561,6 +574,16 @@ async function translateFetch(request) {
 // picked up by the next request of the same track through the cache).
 async function translateWithinBudget(method, text, isAutomaticCaption, isBroadcastCaption) {
 	const sink = new Array(text.length);
+	if (!longCaption) {
+		// v47: shorter than an hour → wait for Google to finish, no time limit.
+		return Translator(method, text, isAutomaticCaption, isBroadcastCaption, sink).then(
+			rows => ({ rows, complete: true }),
+			error => {
+				Console.error(`YouTube v47 translation failed: ${error?.message ?? error}`);
+				return { rows: sink, complete: false };
+			},
+		);
+	}
 	const remaining = TRANSLATE_DEADLINE_AT - Date.now();
 	if (remaining <= 0) {
 		translateDeadlineHit = true;
@@ -597,7 +620,7 @@ async function translateWithinBudget(method, text, isAutomaticCaption, isBroadca
 }
 
 function translateDeadlinePassed() {
-	return Date.now() >= TRANSLATE_DEADLINE_AT;
+	return longCaption && Date.now() >= TRANSLATE_DEADLINE_AT;
 }
 
 function parseCueStart(value) {
@@ -690,7 +713,32 @@ function mapNativeCuesToParagraphs(paragraphs, missing, nativeCues) {
 		if (previous && previous.endsWith(cue.text)) continue;
 		fills.set(target, previous ? `${previous}${/[\u3400-\u9fff]$/u.test(previous) ? "" : " "}${cue.text}` : cue.text);
 	}
+	// v47: a missing paragraph that no native cue's midpoint fell into (short cue
+	// between two native lines) takes the native line it overlaps most in time.
+	const sortedNative = nativeCues.slice().sort((a, b) => a.start - b.start);
+	for (const index of missing) {
+		if (fills.has(index)) continue;
+		const start = parseCueStart(paragraphs[index]?.["@t"]);
+		const duration = Number.parseInt(String(paragraphs[index]?.["@d"] ?? "0"), 10);
+		const end = start + (Number.isFinite(duration) && duration > 0 ? duration : 0);
+		let best = null;
+		let bestOverlap = 0;
+		for (const cue of sortedNative) {
+			const cueEnd = cue.start + (cue.duration || 0);
+			if (cue.start > end) break;
+			const overlap = Math.min(end, cueEnd) - Math.max(start, cue.start);
+			if (overlap > bestOverlap) {
+				bestOverlap = overlap;
+				best = cue;
+			}
+		}
+		if (best) fills.set(index, best.text);
+	}
 	return fills;
+}
+
+function delay(ms) {
+	return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function buildCaptionCacheKey(requestURL, bundleId) {

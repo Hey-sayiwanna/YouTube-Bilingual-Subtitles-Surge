@@ -1,6 +1,6 @@
 {
 	"name": "@hey-sayiwanna/youtube-bilingual-subtitles-surge",
-	"version": "46.0.0",
+	"version": "47.0.0",
 	"private": true,
 	"type": "module",
 	"description": "独立维护的 Surge YouTube 自动简中双语字幕模块",
@@ -24,7 +24,7 @@
 		"eval:asr-generic": "node tests/asr_generic_eval.mjs",
 		"test:asr-tags": "node tests/asr_sound_tags_regression.mjs",
 		"test:autocc": "node tests/player_autocc_v45_regression.mjs",
-		"test:window": "node tests/caption_window_v46_debug.mjs"
+		"test:window": "node tests/caption_window_debug.mjs"
 	},
 	"dependencies": {
 		"@nsnanocat/util": "^1.8.10"
