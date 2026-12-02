@@ -8,9 +8,9 @@ import NodePolyfillPlugin from "node-polyfill-webpack-plugin";
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(projectRoot, "package.json"), "utf8"));
 
-// v45 rebuilds all three language-routed bundles alongside player-autocc.v45.js.
+// v46 rebuilds all three language-routed bundles (long-caption window + translate budget + cache).
 const bundles = { en: "en", cjk: "cjk", other: "other" };
-const fileVersion = { en: "v45", cjk: "v45", other: "v45" };
+const fileVersion = { en: "v46", cjk: "v46", other: "v46" };
 
 export default Object.entries(bundles).map(([name, profile]) =>
 	defineConfig({

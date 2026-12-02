@@ -1,6 +1,6 @@
 {
 	"name": "@hey-sayiwanna/youtube-bilingual-subtitles-surge",
-	"version": "45.0.0",
+	"version": "46.0.0",
 	"private": true,
 	"type": "module",
 	"description": "独立维护的 Surge YouTube 自动简中双语字幕模块",
@@ -14,7 +14,7 @@
 		"test:xml": "node tests/translate_response_xml_debug.mjs",
 		"test:bundle": "node tests/youtube_translate_bundle_debug.mjs",
 		"test:independence": "node tests/youtube_module_independence_debug.mjs",
-		"test": "npm run test:autocc && npm run test:request && npm run test:xml && npm run test:bundle && npm run test:independence && npm run test:asr && npm run test:asr-cjk && npm run test:asr-generic && npm run test:asr-tags",
+		"test": "npm run test:autocc && npm run test:request && npm run test:xml && npm run test:bundle && npm run test:independence && npm run test:asr && npm run test:asr-cjk && npm run test:asr-generic && npm run test:asr-tags && npm run test:window",
 		"verify": "npm run build && npm test",
 		"test:asr": "node tests/asr_segmenter_regression.mjs",
 		"eval:asr": "node tests/asr_segmenter_eval.mjs --show",
@@ -23,7 +23,8 @@
 		"test:asr-generic": "node tests/asr_generic_regression.mjs",
 		"eval:asr-generic": "node tests/asr_generic_eval.mjs",
 		"test:asr-tags": "node tests/asr_sound_tags_regression.mjs",
-		"test:autocc": "node tests/player_autocc_v45_regression.mjs"
+		"test:autocc": "node tests/player_autocc_v45_regression.mjs",
+		"test:window": "node tests/caption_window_v46_debug.mjs"
 	},
 	"dependencies": {
 		"@nsnanocat/util": "^1.8.10"

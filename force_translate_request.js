@@ -31,7 +31,9 @@ if (
   const sourceLanguage = (url.searchParams.get("lang") ?? "").trim().toLowerCase().replaceAll("_", "-").split("-")[0];
   const chineseSource = ["zh", "cmn", "yue", "wuu", "nan", "hak", "gan", "hsn", "cdo"].includes(sourceLanguage);
   const unknownSource = ["", "und", "auto", "mul", "zxx"].includes(sourceLanguage);
-  if (/^zh(?:[-_]|$)/.test(tlang) && !chineseSource && !unknownSource) {
+  // v46：双语字幕脚本自己去取 YouTube 官方中文机翻（subtype=HeySayiwannaNativeZH）时不动它。
+  const nativeFetch = url.searchParams.get("subtype") === "HeySayiwannaNativeZH";
+  if (/^zh(?:[-_]|$)/.test(tlang) && !chineseSource && !unknownSource && !nativeFetch) {
     url.searchParams.delete("tlang");
   }
 }

@@ -37,4 +37,9 @@ for (const [source, tlang] of [["zh-Hant", "zh-Hans"], ["zh-CN", "zh-Hans"], ["u
 const noLang = new URL((await run("https://www.youtube.com/api/timedtext?v=test&tlang=zh-Hans")).url);
 assert.equal(noLang.searchParams.get("tlang"), "zh-Hans");
 
+// v46: the translate script's own fetch of YouTube's Chinese track keeps tlang and its marker subtype.
+const native = new URL((await run("https://www.youtube.com/api/timedtext?v=test&lang=en&kind=asr&subtype=HeySayiwannaNativeZH&tlang=zh-Hans")).url);
+assert.equal(native.searchParams.get("tlang"), "zh-Hans");
+assert.equal(native.searchParams.get("subtype"), "HeySayiwannaNativeZH");
+
 console.log("PASS: TimedText request adds Translate without changing existing subtitle parameters");

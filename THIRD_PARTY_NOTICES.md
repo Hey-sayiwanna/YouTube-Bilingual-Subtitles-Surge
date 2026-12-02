@@ -4,7 +4,7 @@ This project contains modified open-source components used under their respectiv
 
 ## DualSubs YouTube
 
-`request.youtube-standalone-v18.bundle.js` and `response.youtube-standalone-v18.bundle.js` are derived from the open-source DualSubs YouTube project v1.5.11. Since v45 they are no longer referenced by the current module; they are kept only so that devices still on the previous v43 module keep working until Surge refreshes the module, and will be removed together with the v43 files in the next release.
+Releases up to v45 shipped `request.youtube-standalone-v18.bundle.js` and `response.youtube-standalone-v18.bundle.js`, derived from the open-source DualSubs YouTube project v1.5.11. They were removed in v46; the license copy is kept for attribution.
 
 License: Apache License 2.0. A copy is included at `vendor/dualsubs-youtube-v1.5.11/LICENSE`.
 

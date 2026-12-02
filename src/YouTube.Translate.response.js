@@ -39,7 +39,20 @@ const SETTINGS = Object.freeze({
 	BroadcastBatchSize: 120,
 	BroadcastMaxConcurrency: 6,
 	BroadcastQueueThreshold: 24,
+	// v46: long captions. The app gives up on a caption request after ~8 s, so
+	// waiting for Google stops TranslateBudgetMs after the script started; cues
+	// Google has not finished by then are filled from YouTube's own Chinese
+	// translation of the same track (one extra request, started in parallel for
+	// captions longer than NativePrefetchMinutes). Google results are cached per
+	// track, so later loads of the same video show more Google-quality lines.
+	TranslateBudgetMs: 5000,
+	NativeExtraWaitMs: 1200,
+	NativePrefetchMinutes: 40,
+	CacheKey: "HeySayiwanna.YouTubeBilingual.v46.captionCache",
+	CacheMaxTracks: 8,
+	CacheMaxChars: 400000,
 });
+const SCRIPT_STARTED_AT = Date.now();
 
 // v43 module arguments (Surge module page):
 //   Engine: auto (default, Google first, Microsoft Edge after Google rate-limits)
@@ -50,7 +63,8 @@ const SCRIPT_ARGUMENTS = parseScriptArguments(typeof $argument === "string" ? $a
 Console.logLevel = SCRIPT_ARGUMENTS.LogLevel || "WARN";
 const TRANSLATE_ENGINE = normalizeTranslateEngine(SCRIPT_ARGUMENTS.Engine);
 const TRANSLATE_POLICY = normalizeTranslatePolicy(SCRIPT_ARGUMENTS.Policy);
-Console.warn(`Hey-sayiwanna YouTube Translate FIX 45 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
+const TRANSLATE_DEADLINE_AT = SCRIPT_STARTED_AT + SETTINGS.TranslateBudgetMs;
+Console.warn(`Hey-sayiwanna YouTube Translate FIX 46 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
 Console.warn("YouTube standalone settings active; BoxJs bypassed");
 
 let googleRateLimited = false;
@@ -61,6 +75,7 @@ let microsoftExhausted = false;
 let policyUsable = Boolean(TRANSLATE_POLICY);
 let microsoftEdgeToken = "";
 let microsoftTokenPromise = null;
+let translateDeadlineHit = false;
 
 (async () => {
 	googleRateLimited = false;
@@ -69,6 +84,7 @@ let microsoftTokenPromise = null;
 	microsoftSucceededCount = 0;
 	microsoftExhausted = false;
 	policyUsable = Boolean(TRANSLATE_POLICY);
+	translateDeadlineHit = false;
 
 	const originalXML = $response.body ?? "";
 	const originalXMLLength = originalXML.length;
@@ -77,13 +93,13 @@ let microsoftTokenPromise = null;
 	const isAutomaticCaption = detectYouTubeAutomaticCaption(requestURL);
 	const isBroadcastCaption = !isAutomaticCaption && detectYouTubeBroadcastCaption(requestURL, body);
 	if (!body?.timedtext) {
-		Console.warn("YouTube FIX 45 skipped: response is not timedtext XML");
+		Console.warn("YouTube FIX 46 skipped: response is not timedtext XML");
 		return;
 	}
 	const chineseSource = detectYouTubeChineseCaption(requestURL, body);
 	if (chineseSource.detected) {
 		$response.headers = $response.headers ?? {};
-		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "45";
+		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "46";
 		$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 		$response.headers["X-Hey-Sayiwanna-Caption-Mode"] = "chinese-pass-through";
 		$response.headers["X-Hey-Sayiwanna-Chinese-Source"] = chineseSource.reason;
@@ -98,6 +114,9 @@ let microsoftTokenPromise = null;
 		}
 		return;
 	}
+
+	// v46: long caption → fetch YouTube's own Chinese translation in parallel, as a filler.
+	const nativePromise = captionLastStart(body) >= SETTINGS.NativePrefetchMinutes * 60000 ? fetchNativeChineseCaption(requestURL) : null;
 
 	ensureYouTubeTimedTextRows(body, 2);
 	let asrMode = "unchanged";
@@ -163,17 +182,64 @@ let microsoftTokenPromise = null;
 	Console.info(`XML fullText count: ${fullText.length}`);
 	Console.info(`YouTube srv3 segmented paragraph count: ${parsedParagraphs.filter(item => item.segmented).length}`);
 
-	let sentTranslation = sendText.length ? await Translator(SETTINGS.Method, sendText, isAutomaticCaption, isBroadcastCaption) : [];
-	Console.info(`XML translation count: ${sentTranslation?.length ?? 0}`);
-	if (!googleRateLimited && !microsoftExhausted && sendText.length && (!Array.isArray(sentTranslation) || sentTranslation.length !== sendText.length)) {
-		Console.warn(`YouTube XML translation mismatch: origin=${sendText.length}, translated=${sentTranslation?.length ?? 0}; retry with Row`);
-		sentTranslation = await Translator("Row", sendText, isAutomaticCaption, isBroadcastCaption);
+	// v46: reuse cached Google translations of this track, translate the rest
+	// (in time order) until the budget is used up, then fill what is still
+	// missing from YouTube's own Chinese translation.
+	const cacheKey = buildCaptionCacheKey(requestURL, BUNDLE_ID);
+	const textHash = hashRows(sendText);
+	const cachedRows = readCaptionCache(cacheKey, textHash);
+	const known = sendText.map((_, position) => {
+		const value = cachedRows?.[position];
+		return typeof value === "string" ? value : "";
+	});
+	const cachedCount = known.filter(Boolean).length;
+	const pending = [];
+	known.forEach((value, position) => {
+		if (!value) pending.push(position);
+	});
+	const pendingText = pending.map(position => sendText[position]);
+	Console.info(`YouTube v46 caption plan: rows=${sendText.length}, cached=${cachedCount}, pending=${pendingText.length}, nativePrefetch=${Boolean(nativePromise)}`);
+
+	let pendingResult = pendingText.length ? await translateWithinBudget(SETTINGS.Method, pendingText, isAutomaticCaption, isBroadcastCaption) : { rows: [], complete: true };
+	let sentTranslation = pendingResult.rows;
+	Console.info(`XML translation count: ${sentTranslation?.length ?? 0}, complete=${pendingResult.complete}`);
+	if (pendingResult.complete && !translateDeadlineHit && !googleRateLimited && !microsoftExhausted && pendingText.length && (!Array.isArray(sentTranslation) || sentTranslation.length !== pendingText.length)) {
+		Console.warn(`YouTube XML translation mismatch: origin=${pendingText.length}, translated=${sentTranslation?.length ?? 0}; retry with Row`);
+		pendingResult = await translateWithinBudget("Row", pendingText, isAutomaticCaption, isBroadcastCaption);
+		sentTranslation = pendingResult.rows;
 	}
 	if (!Array.isArray(sentTranslation)) sentTranslation = [];
+	let newlyTranslated = 0;
+	pending.forEach((position, offset) => {
+		const value = normalizeTranslation(sentTranslation[offset]);
+		if (value) {
+			known[position] = value;
+			newlyTranslated += 1;
+		}
+	});
+	if (newlyTranslated) writeCaptionCache(cacheKey, textHash, known);
 	const translation = fixedTranslation.slice();
 	sendIndexes.forEach((index, position) => {
-		translation[index] = normalizeTranslation(sentTranslation[position]);
+		translation[index] = known[position];
 	});
+	const translatedTotal = known.filter(Boolean).length;
+
+	// Fill cues Google did not finish (deadline / rate limit) from YouTube's own Chinese track.
+	let nativeFilled = 0;
+	let nativeState = nativePromise ? "unused" : "off";
+	if (translatedTotal < sendText.length) {
+		const missing = sendIndexes.filter(index => !translation[index]);
+		const nativeCues = nativePromise ? await waitNative(nativePromise) : null;
+		nativeState = !nativePromise ? "off" : nativeCues ? "ok" : "failed";
+		if (nativeCues?.length) {
+			const fills = mapNativeCuesToParagraphs(paragraphs, missing, nativeCues);
+			for (const [index, text] of fills) {
+				translation[index] = text;
+				nativeFilled += 1;
+			}
+		}
+	}
+	Console.info(`YouTube v46 caption result: google=${translatedTotal}/${sendText.length}, new=${newlyTranslated}, nativeFilled=${nativeFilled} (${nativeState}), deadlineHit=${translateDeadlineHit}, elapsed=${Date.now() - SCRIPT_STARTED_AT}ms`);
 
 	paragraphs.forEach((paragraph, index) => {
 		writeYouTubeTimedTextParagraph(paragraph, fullText[index], translation[index], {
@@ -198,7 +264,7 @@ let microsoftTokenPromise = null;
 
 	$response.body = XML.stringify(body);
 	$response.headers = $response.headers ?? {};
-	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "45";
+	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "46";
 	$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 	$response.headers["X-Hey-Sayiwanna-ASR-Mode"] = asrMode;
 	$response.headers["X-Hey-Sayiwanna-Bundle"] = BUNDLE_ID;
@@ -207,6 +273,7 @@ let microsoftTokenPromise = null;
 	$response.headers["X-Hey-Sayiwanna-Translate-Policy"] = TRANSLATE_POLICY ? (policyUsable ? "custom" : "custom-failed-rule-fallback") : "rule";
 	$response.headers["X-Hey-Sayiwanna-Broadcast-Mode"] = isBroadcastCaption ? "fixed-two-lines-no-roll-up" : "unchanged";
 	$response.headers["X-Hey-Sayiwanna-Caption-Mode"] = isAutomaticCaption ? "automatic" : isBroadcastCaption ? "broadcast" : "official";
+	$response.headers["X-Hey-Sayiwanna-Caption-Fill"] = `google=${translatedTotal}/${sendText.length}; cached=${cachedCount}; new=${newlyTranslated}; native=${nativeFilled}(${nativeState}); deadline=${translateDeadlineHit ? "hit" : "ok"}`;
 	$response.headers["X-Hey-Sayiwanna-XML-Original-Length"] = String(originalXMLLength);
 	$response.headers["X-Hey-Sayiwanna-XML-Modified-Length"] = String($response.body.length);
 	Console.info(`XML write-back length: origin=${originalXMLLength}, modified=${$response.body.length}`);
@@ -215,12 +282,17 @@ let microsoftTokenPromise = null;
 	.catch(error => Console.error(error))
 	.finally(() => done($response));
 
-async function Translator(method = "Part", text = [], isAutomaticCaption = false, isBroadcastCaption = false) {
+async function Translator(method = "Part", text = [], isAutomaticCaption = false, isBroadcastCaption = false, sink = null) {
 	Console.info(`YouTube standalone translator: method=${method}, source=${SETTINGS.Source}, target=${SETTINGS.Target}`);
 	const maximumConcurrency = isBroadcastCaption ? SETTINGS.BroadcastMaxConcurrency : isAutomaticCaption ? SETTINGS.ASRMaxConcurrency : SETTINGS.OfficialMaxConcurrency;
 	const queueThreshold = isBroadcastCaption ? SETTINGS.BroadcastQueueThreshold : isAutomaticCaption ? SETTINGS.ASRQueueThreshold : 0;
 	if (method === "Row") {
-		const translateRow = row => translateWithFallback([row]).then(res => res[0] ?? "");
+		const translateRow = (row, index) =>
+			translateWithFallback([row]).then(res => {
+				const value = res[0] ?? "";
+				if (sink) sink[index] = value;
+				return value;
+			});
 		if (text.length > queueThreshold) {
 			if (isBroadcastCaption) Console.info(`YouTube broadcast Row fallback scheduler: rows=${text.length}, concurrency=${maximumConcurrency}`);
 			else Console.info(`YouTube Row fallback scheduler: rows=${text.length}, concurrency=${maximumConcurrency}`);
@@ -249,7 +321,16 @@ async function Translator(method = "Part", text = [], isAutomaticCaption = false
 	} else if (useBoundedQueue) {
 		Console.info(`YouTube official translation batches: rows=${text.length}, batches=${parts.length}, maxBatchRows=120, scheduler=bounded-${SETTINGS.OfficialMaxConcurrency}`);
 	}
-	const translatePart = (part, index) => translateBatch(part, `${index + 1}/${parts.length}`, useBoundedQueue, captionType);
+	const partOffsets = [];
+	parts.reduce((offset, part) => {
+		partOffsets.push(offset);
+		return offset + part.length;
+	}, 0);
+	const translatePart = (part, index) =>
+		translateBatch(part, `${index + 1}/${parts.length}`, useBoundedQueue, captionType).then(result => {
+			if (sink && Array.isArray(result) && result.length === part.length) result.forEach((value, row) => (sink[partOffsets[index] + row] = value));
+			return result;
+		});
 	const translatedParts = useBoundedQueue
 		? await mapWithConcurrency(parts, maximumConcurrency, translatePart)
 		: await Promise.all(parts.map(translatePart));
@@ -475,6 +556,206 @@ async function translateFetch(request) {
 	}
 }
 
+// v46: wait for translations only until TRANSLATE_DEADLINE_AT; rows finished
+// before that are kept, the rest stay untranslated for this response (and are
+// picked up by the next request of the same track through the cache).
+async function translateWithinBudget(method, text, isAutomaticCaption, isBroadcastCaption) {
+	const sink = new Array(text.length);
+	const remaining = TRANSLATE_DEADLINE_AT - Date.now();
+	if (remaining <= 0) {
+		translateDeadlineHit = true;
+		return { rows: sink, complete: false };
+	}
+	const TIMEOUT = {};
+	let timer = null;
+	const timeout = new Promise(resolve => {
+		timer = setTimeout(() => resolve(TIMEOUT), remaining);
+	});
+	const work = Translator(method, text, isAutomaticCaption, isBroadcastCaption, sink).then(
+		rows => {
+			// Workers stop taking new batches once the budget is used up; a run
+			// that ended that way is partial even if it resolved before the timer.
+			if (translateDeadlinePassed()) {
+				translateDeadlineHit = true;
+				return { rows: sink, complete: false };
+			}
+			return { rows, complete: true };
+		},
+		error => {
+			Console.error(`YouTube v46 translation failed: ${error?.message ?? error}`);
+			return { rows: sink, complete: false };
+		},
+	);
+	const result = await Promise.race([work, timeout]);
+	if (timer !== null && typeof clearTimeout === "function") clearTimeout(timer);
+	if (result === TIMEOUT) {
+		translateDeadlineHit = true;
+		Console.warn(`YouTube v46 translate budget reached (${SETTINGS.TranslateBudgetMs}ms); returning finished rows only`);
+		return { rows: sink, complete: false };
+	}
+	return result;
+}
+
+function translateDeadlinePassed() {
+	return Date.now() >= TRANSLATE_DEADLINE_AT;
+}
+
+function parseCueStart(value) {
+	const number = Number.parseInt(String(value ?? "0"), 10);
+	return Number.isFinite(number) && number >= 0 ? number : 0;
+}
+
+function captionLastStart(body) {
+	let paragraphs = body?.timedtext?.body?.p;
+	paragraphs = Array.isArray(paragraphs) ? paragraphs : paragraphs ? [paragraphs] : [];
+	let last = 0;
+	for (const paragraph of paragraphs) last = Math.max(last, parseCueStart(paragraph?.["@t"]));
+	return last;
+}
+
+// YouTube's own machine translation of this exact track: same signed URL plus
+// tlang=zh-Hans. The marker subtype keeps this module's request script from
+// touching it and keeps the translate response scripts from matching it.
+const NATIVE_SUBTYPE = "HeySayiwannaNativeZH";
+async function fetchNativeChineseCaption(requestURL) {
+	try {
+		const url = new URL(requestURL.toString());
+		url.searchParams.set("subtype", NATIVE_SUBTYPE);
+		url.searchParams.set("tlang", "zh-Hans");
+		const headers = { ...($request?.headers ?? {}) };
+		for (const name of Object.keys(headers)) {
+			if (["content-length", "accept-encoding", "host"].includes(name.toLowerCase())) delete headers[name];
+		}
+		const response = await fetch({ url: url.toString(), headers, timeout: 6 });
+		const status = Number(response?.statusCode ?? response?.status ?? 200);
+		const raw = String(response?.body ?? "");
+		if (status !== 200 || !raw.includes("<timedtext")) return null;
+		const native = XML.parse(raw);
+		let paragraphs = native?.timedtext?.body?.p;
+		paragraphs = Array.isArray(paragraphs) ? paragraphs : paragraphs ? [paragraphs] : [];
+		const cues = [];
+		let previousText = "";
+		for (const paragraph of paragraphs) {
+			const text = String(readYouTubeTimedTextParagraph(paragraph).text ?? "").replace(/[\u200b\s]+/gu, " ").trim();
+			if (!text || text === previousText) continue;
+			previousText = text;
+			const start = parseCueStart(paragraph?.["@t"]);
+			const duration = Number.parseInt(String(paragraph?.["@d"] ?? "0"), 10);
+			cues.push({ start, duration: Number.isFinite(duration) && duration > 0 ? duration : 0, text });
+		}
+		// must really be Chinese (if anything stripped tlang we would get the original language back)
+		const sample = cues.slice(0, 80).map(cue => cue.text).join("");
+		const han = (sample.match(/[\u3400-\u9fff]/gu) ?? []).length;
+		if (!cues.length || han < Math.max(4, sample.replace(/\s/gu, "").length * 0.3)) return null;
+		return cues;
+	} catch (error) {
+		Console.warn(`YouTube v46 native Chinese caption failed: ${error?.message ?? error}`);
+		return null;
+	}
+}
+
+async function waitNative(promise) {
+	const remaining = Math.max(0, TRANSLATE_DEADLINE_AT + SETTINGS.NativeExtraWaitMs - Date.now());
+	let timer = null;
+	const timeout = new Promise(resolve => {
+		timer = setTimeout(() => resolve(null), remaining);
+	});
+	const result = await Promise.race([promise, timeout]);
+	if (timer !== null && typeof clearTimeout === "function") clearTimeout(timer);
+	return result;
+}
+
+// Each native cue goes to the paragraph that contains its midpoint (or the
+// closest earlier paragraph); only paragraphs listed in `missing` are filled.
+function mapNativeCuesToParagraphs(paragraphs, missing, nativeCues) {
+	const order = paragraphs.map((paragraph, index) => ({ index, start: parseCueStart(paragraph?.["@t"]) })).sort((a, b) => a.start - b.start || a.index - b.index);
+	const missingSet = new Set(missing);
+	const fills = new Map();
+	for (const cue of nativeCues) {
+		const point = cue.start + Math.floor((cue.duration || 0) / 2);
+		let low = 0;
+		let high = order.length - 1;
+		let found = -1;
+		while (low <= high) {
+			const middle = (low + high) >> 1;
+			if (order[middle].start <= point) {
+				found = middle;
+				low = middle + 1;
+			} else high = middle - 1;
+		}
+		if (found < 0) found = 0;
+		const target = order[found]?.index;
+		if (target === undefined || !missingSet.has(target)) continue;
+		const previous = fills.get(target);
+		if (previous && previous.endsWith(cue.text)) continue;
+		fills.set(target, previous ? `${previous}${/[\u3400-\u9fff]$/u.test(previous) ? "" : " "}${cue.text}` : cue.text);
+	}
+	return fills;
+}
+
+function buildCaptionCacheKey(requestURL, bundleId) {
+	const params = requestURL.searchParams;
+	return ["v", "lang", "kind", "name", "tlang"].map(name => params.get(name) ?? "").concat(bundleId ?? "").join("|");
+}
+
+function hashRows(rows) {
+	let hash = 0x811c9dc5;
+	let length = 0;
+	for (const row of rows) {
+		const text = String(row ?? "");
+		length += text.length + 1;
+		for (let index = 0; index < text.length; index++) {
+			hash ^= text.charCodeAt(index);
+			hash = Math.imul(hash, 0x01000193) >>> 0;
+		}
+		hash ^= 0x0a;
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return `${hash.toString(36)}_${rows.length}_${length}`;
+}
+
+function captionStore() {
+	return typeof $persistentStore !== "undefined" && $persistentStore && typeof $persistentStore.read === "function" ? $persistentStore : null;
+}
+
+function loadCaptionCache() {
+	const store = captionStore();
+	if (!store) return null;
+	try {
+		const parsed = JSON.parse(store.read(SETTINGS.CacheKey) || "{}");
+		if (parsed && typeof parsed === "object" && Array.isArray(parsed.order) && parsed.items && typeof parsed.items === "object") return parsed;
+	} catch {}
+	return { order: [], items: {} };
+}
+
+function readCaptionCache(key, hash) {
+	const cache = loadCaptionCache();
+	const entry = cache?.items?.[key];
+	if (!entry || entry.h !== hash || !Array.isArray(entry.r)) return null;
+	return entry.r;
+}
+
+function writeCaptionCache(key, hash, rows) {
+	const store = captionStore();
+	if (!store) return;
+	try {
+		const cache = loadCaptionCache() ?? { order: [], items: {} };
+		cache.order = cache.order.filter(item => item !== key && cache.items[item]);
+		cache.items[key] = { h: hash, r: rows };
+		cache.order.push(key);
+		while (cache.order.length > SETTINGS.CacheMaxTracks) delete cache.items[cache.order.shift()];
+		let serialized = JSON.stringify(cache);
+		while (serialized.length > SETTINGS.CacheMaxChars && cache.order.length > 1) {
+			delete cache.items[cache.order.shift()];
+			serialized = JSON.stringify(cache);
+		}
+		if (serialized.length > SETTINGS.CacheMaxChars) return;
+		store.write(serialized, SETTINGS.CacheKey);
+	} catch (error) {
+		Console.warn(`YouTube v46 caption cache write failed: ${error?.message ?? error}`);
+	}
+}
+
 function parseScriptArguments(source) {
 	// Not URLSearchParams: a policy name may contain "+" which must stay "+".
 	const target = {};
@@ -561,6 +842,7 @@ async function mapWithConcurrency(source, maximumConcurrency, mapper) {
 	const workerCount = Math.min(Math.max(1, maximumConcurrency), source.length);
 	const workers = Array.from({ length: workerCount }, async () => {
 		while (nextIndex < source.length) {
+			if (translateDeadlinePassed()) break;
 			const index = nextIndex;
 			nextIndex += 1;
 			target[index] = await mapper(source[index], index);
@@ -574,7 +856,7 @@ async function retry(fn, retriesLeft = 3, interval = 500, exponential = true) {
 	try {
 		return await fn();
 	} catch (error) {
-		if (!retriesLeft || error?.rateLimited) throw error;
+		if (!retriesLeft || error?.rateLimited || translateDeadlinePassed()) throw error;
 		await new Promise(resolve => setTimeout(resolve, interval));
 		return retry(fn, retriesLeft - 1, exponential ? interval * 2 : interval, exponential);
 	}
