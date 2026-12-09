@@ -8,9 +8,9 @@ import NodePolyfillPlugin from "node-polyfill-webpack-plugin";
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(projectRoot, "package.json"), "utf8"));
 
-// v48 rebuilds all three language-routed bundles (1-step keyless Microsoft Edge translatetext + Tier-3 YouTube native fallback).
+// v50 unifies Google & Microsoft translation outbound policy with case-insensitive Surge group matching and keeps Google batching 100% identical to v47.
 const bundles = { en: "en", cjk: "cjk", other: "other" };
-const fileVersion = { en: "v48", cjk: "v48", other: "v48" };
+const fileVersion = { en: "v50", cjk: "v50", other: "v50" };
 
 export default Object.entries(bundles).map(([name, profile]) =>
 	defineConfig({

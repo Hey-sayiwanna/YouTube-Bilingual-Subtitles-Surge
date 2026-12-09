@@ -69,7 +69,7 @@ async function run({ url, body, store = null, googleStatus = 200, googleDelay = 
 	const done = new Promise(resolve => (finish = resolve));
 	globalThis.$done = value => finish(value);
 	const started = Date.now();
-	await import(`../Translate.response.youtube-fix-v48-en.bundle.js?test=${testName}-${Date.now()}`);
+	await import(`../Translate.response.youtube-fix-v50-en.bundle.js?test=${testName}-${Date.now()}`);
 	const output = await done;
 	const elapsed = Date.now() - started;
 	const cues = [].concat(XML.parse(output.body).timedtext.body.p ?? []);

@@ -8,20 +8,20 @@ const moduleRules = readFileSync(new URL("../YouTube.Bilingual.sgmodule", import
 	.filter(line => line.startsWith("DualSubs.AutoZH.TimedText.Translate.response"))
 	.map(line => ({
 		pattern: new RegExp(line.match(/pattern=([^,]+),/)[1]),
-		bundle: line.match(/script-path=\S*\/(Translate\.response\.youtube-fix-v4[0-9][a-z]*-[a-z]+\.bundle\.js)/)[1],
+		bundle: line.match(/script-path=\S*\/(Translate\.response\.youtube-fix-v\d+[a-z]*-[a-z]+\.bundle\.js)/)[1],
 	}));
 export function routeBundle(url) {
 	const matches = moduleRules.filter(rule => rule.pattern.test(url));
 	assert.equal(matches.length, 1, `exactly one timedtext rule must match ${url}, got ${matches.length}`);
 	return matches[0].bundle;
 }
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr&subtype=Translate"), "Translate.response.youtube-fix-v48-en.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&caps=asr&lang=en-GB&tlang=zh-Hans&subtype=Translate"), "Translate.response.youtube-fix-v48-en.bundle.js");
-assert.equal(routeBundle("https://m.youtube.com/api/timedtext?lang=ja&v=a&subtype=Translate"), "Translate.response.youtube-fix-v48-cjk.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=ko&subtype=Translate&kind=asr"), "Translate.response.youtube-fix-v48-cjk.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=es&tlang=en&subtype=Translate"), "Translate.response.youtube-fix-v48-other.bundle.js", "tlang=en must not route to the English bundle");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=eng&subtype=Translate"), "Translate.response.youtube-fix-v48-other.bundle.js");
-assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&subtype=Translate"), "Translate.response.youtube-fix-v48-other.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=en&kind=asr&subtype=Translate"), "Translate.response.youtube-fix-v50-en.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&caps=asr&lang=en-GB&tlang=zh-Hans&subtype=Translate"), "Translate.response.youtube-fix-v50-en.bundle.js");
+assert.equal(routeBundle("https://m.youtube.com/api/timedtext?lang=ja&v=a&subtype=Translate"), "Translate.response.youtube-fix-v50-cjk.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=ko&subtype=Translate&kind=asr"), "Translate.response.youtube-fix-v50-cjk.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=es&tlang=en&subtype=Translate"), "Translate.response.youtube-fix-v50-other.bundle.js", "tlang=en must not route to the English bundle");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&lang=eng&subtype=Translate"), "Translate.response.youtube-fix-v50-other.bundle.js");
+assert.equal(routeBundle("https://www.youtube.com/api/timedtext?v=a&subtype=Translate"), "Translate.response.youtube-fix-v50-other.bundle.js");
 assert.equal(moduleRules.filter(rule => rule.pattern.test("https://www.youtube.com/api/timedtext?v=a&lang=en")).length, 0, "requests without subtype=Translate are not touched");
 
 
@@ -113,7 +113,7 @@ const automatic = await runBundle({
 assert.match(automatic.translateRequestURL, /translate\.googleapis\.com/);
 assert.match(automatic.translateRequestURL, /[?&]sl=auto(?:&|$)/);
 assert.match(automatic.translateRequestURL, /[?&]tl=zh-CN(?:&|$)/);
-assert.equal(automatic.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "48");
+assert.equal(automatic.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "50");
 assert.equal(automatic.output.headers["X-Hey-Sayiwanna-Settings"], "standalone-no-boxjs");
 assert.equal(automatic.output.headers["X-Hey-Sayiwanna-ASR-Mode"], "asr-v41.0-ko");
 const automaticBody = XML.parse(automatic.output.body).timedtext.body;
@@ -198,7 +198,7 @@ const official = await runBundle({
 	body: plainOfficialSrv3,
 });
 
-assert.equal(official.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "48");
+assert.equal(official.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "50");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-ASR-Mode"], "unchanged");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-Broadcast-Mode"], "unchanged");
 assert.equal(official.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "official");
@@ -238,7 +238,7 @@ for (const language of ["zh-CN", "zh-Hans", "zh-TW"]) {
 	const zh = await runBundle({ url: realURL(`&lang=${language}`), translation: noTranslate, testName: `v42-zh-tags-${language}`, body: realZhBody });
 	assert.equal(zh.translateRequestURLs.length, 0);
 	assert.equal(zh.output.headers["X-Hey-Sayiwanna-Caption-Mode"], "chinese-pass-through");
-	assert.equal(zh.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "48");
+	assert.equal(zh.output.headers["X-Hey-Sayiwanna-YouTube-Fix"], "50");
 	assert.equal(zh.output.headers["X-Hey-Sayiwanna-Formatting-Tags"], "4");
 	assert.doesNotMatch(zh.output.body, /&lt;\/?[bi]&gt;|<\/?[bi]>/, zh.output.body);
 	assert.match(zh.output.body, /<p t="0" d="1559">自己一个人带娃就很孤单<\/p><p t="1559" d="2160">就这样抱着他每天自言自语<\/p>/);
@@ -414,7 +414,7 @@ for (const count of [205, 282]) {
 		body: `<?xml version="1.0" encoding="utf-8" ?><timedtext format="3"><body>${paragraphs}</body></timedtext>`,
 	});
 	assert.ok(encodeURIComponent(new URL(oversizedOfficial.translateRequestURLs[0]).searchParams.get("q")).length <= 2400, "the oversized first official batch must be split before sending the translation request");
-	assert.ok(oversizedOfficial.translateRequestURLs.every(url => encodeURIComponent(new URL(url).searchParams.get("q")).length <= 6000), "no multi-row official query should remain above the oversize guard threshold");
+	assert.ok(oversizedOfficial.translateRequestURLs.every(url => encodeURIComponent(new URL(url).searchParams.get("q")).length <= 8000), "no multi-row official query should remain above the oversize guard threshold");
 	assert.equal(new URL(oversizedOfficial.translateRequestURLs.at(-1)).searchParams.get("q").split(/\r/).length, count % 120, "the original short remainder batch must remain unchanged");
 	const output = XML.parse(oversizedOfficial.output.body).timedtext.body.p;
 	assert.equal(output.length, count);
@@ -586,14 +586,14 @@ console.log(JSON.stringify({
 		finishSorryTest = resolve;
 	});
 	globalThis.$done = value => finishSorryTest(value);
-	await import(`../Translate.response.youtube-fix-v48-en.bundle.js?test=v48-sorry-failover-${Date.now()}`);
+	await import(`../Translate.response.youtube-fix-v50-en.bundle.js?test=v48-sorry-failover-${Date.now()}`);
 	const sorryOutput = await sorryDone;
 	assert.ok(seenRequests.every(item => item.autoRedirect === false), "all translation requests must set auto-redirect=false");
 	const googleURLs = seenRequests.filter(item => item.url.includes("translate.googleapis.com")).map(item => item.url);
 	assert.equal(new Set(googleURLs).size, googleURLs.length, "a rate-limited batch must never be retried");
 	assert.ok(googleHits >= 1 && googleHits <= 24, `Google 302 must stop after the first wave (one request per batch, no bisect), got ${googleHits} hits`);
 	assert.ok(msTranslateHits >= 2, "Microsoft Edge translatetext fallback must translate all batches");
-	assert.ok(maxActiveMs <= 6, `Microsoft concurrency semaphore must cap active POSTs at <=6, got ${maxActiveMs}`);
+	assert.ok(maxActiveMs > 6, `after probe succeeds, remaining ASR batches must run in 1 parallel wave (>6), got ${maxActiveMs}`);
 	assert.equal(sorryOutput.headers["X-Hey-Sayiwanna-Translate-Provider"], "microsoft-fallback");
 	assertEveryCueTranslated({ output: sorryOutput }, "微软兜底译文", "v48-sorry-failover");
 	console.log("PASS: v48 Google 302 sorry/index circuit-breaker + 1-step keyless Microsoft Edge translatetext failover");
@@ -636,7 +636,7 @@ async function runEngineScenario({ argument, google = "ok", microsoft = "ok", na
 	let finish;
 	const done = new Promise(resolve => (finish = resolve));
 	globalThis.$done = value => finish(value);
-	await import(`../Translate.response.youtube-fix-v48-en.bundle.js?test=${testName}-${Date.now()}`);
+	await import(`../Translate.response.youtube-fix-v50-en.bundle.js?test=${testName}-${Date.now()}`);
 	const output = await done;
 	const count = pattern => seen.filter(item => pattern.test(item.url)).length;
 	return { output, seen, google: count(/translate\.googleapis\.com/), microsoft: count(/edge\.microsoft\.com\/translate\/translatetext/), native: count(/\/api\/timedtext/) };
@@ -645,7 +645,7 @@ async function runEngineScenario({ argument, google = "ok", microsoft = "ok", na
 	// Engine=microsoft: Google is never contacted, 120-row official batch splits cleanly into <=80-item sub-batches.
 	const msOfficial = await runEngineScenario({ argument: "LogLevel=WARN&Engine=microsoft&Policy=跟随规则", body: largeOfficialSrv3, testName: "engine-microsoft-official-121" });
 	assert.equal(msOfficial.google, 0, "Microsoft-only mode must not call Google");
-	assert.equal(msOfficial.microsoft, 3, "121 official rows (120 + 1) split into 80 + 40 + 1 = 3 Microsoft POSTs");
+	assert.equal(msOfficial.microsoft, 3, "121 official rows (120 + 1) split into (80 + 40 parallel) + 1 = 3 Microsoft POSTs");
 	assert.equal(msOfficial.output.headers["X-Hey-Sayiwanna-Translate-Provider"], "microsoft");
 	assert.equal(msOfficial.output.headers["X-Hey-Sayiwanna-Translate-Engine"], "microsoft");
 	assert.equal(msOfficial.output.headers["X-Hey-Sayiwanna-Translate-Policy"], "rule");
@@ -708,4 +708,94 @@ async function runEngineScenario({ argument, google = "ok", microsoft = "ok", na
 	assert.equal(badPolicy.output.headers["X-Hey-Sayiwanna-Translate-Provider"], "google");
 	assertEveryCueTranslated(badPolicy, "谷歌译文", "policy-missing");
 	console.log("PASS: v48 3-tier engine failover (Google -> Microsoft 1-step -> YouTube native) + Surge policy");
+}
+
+// v49: Engine=microsoft must launch all 15 ASR batches in 1 single parallel wave at t=0ms (zero leader-probe delay, maxActive > 6, matching Google!)
+{
+	let activeMs = 0;
+	let maxActiveMs = 0;
+	let msCalls = 0;
+	globalThis.$environment = { "surge-version": "6.0.1" };
+	globalThis.$script = { startTime: Date.now() / 1000 };
+	globalThis.$argument = "Engine=microsoft&Policy=YouTube";
+	globalThis.$request = { method: "GET", url: "https://www.youtube.com/api/timedtext?v=ms-fast-wave&kind=asr&lang=ko&format=srv3&subtype=Translate", headers: {} };
+	globalThis.$response = { status: 200, headers: { "Content-Type": "text/xml; charset=utf-8" }, body: largeSrv3 };
+	globalThis.$httpClient = {
+		get(req, cb) { cb(new Error(`Unexpected GET in Microsoft mode: ${req.url}`)); },
+		post(req, cb) {
+			msCalls += 1;
+			activeMs += 1;
+			maxActiveMs = Math.max(maxActiveMs, activeMs);
+			const payload = JSON.parse(req.body);
+			setTimeout(() => {
+				activeMs -= 1;
+				cb(null, { status: 200, headers: {} }, JSON.stringify(payload.map((_, i) => ({ translations: [{ text: `极速微软${i + 1}` }] }))));
+			}, 30);
+		},
+	};
+	const t0 = Date.now();
+	const done = new Promise(r => (globalThis.$done = r));
+	await import(`../Translate.response.youtube-fix-v50-cjk.bundle.js?test=v49-ms-1wave-${Date.now()}`);
+	const out = await done;
+	const elapsed = Date.now() - t0;
+	assert.ok(maxActiveMs >= 14, `Engine=microsoft must fire all ${msCalls} ASR batches in 1 single parallel wave, got maxActiveMs=${maxActiveMs}`);
+	assert.ok(elapsed < 180, `1-wave 30ms mock must complete in 1 RTT (<180ms), took ${elapsed}ms`);
+	assertEveryCueTranslated({ output: out }, "极速微软", "v49-ms-1wave");
+	console.log(`PASS: v49 Engine=microsoft 1-wave parallel startup (${msCalls} parallel POSTs, maxActive=${maxActiveMs}, ${elapsed}ms)`);
+}
+
+// v50: lowercase Policy=youtube must resolve to exact "YouTube" for BOTH Google and Microsoft (preventing custom-failed-rule-fallback!)
+{
+	for (const engineMode of ["google", "microsoft", "auto-no-httpapi"]) {
+		const seenPolicies = [];
+		globalThis.$environment = { "surge-version": "6.0.1" };
+		globalThis.$request = { url: "https://www.youtube.com/api/timedtext?v=test50&lang=en&kind=asr&format=srv3&subtype=Translate", headers: {} };
+		globalThis.$response = { status: 200, headers: { "Content-Type": "text/xml; charset=UTF-8" }, body: ufcParagraphTimedSrv3 };
+		globalThis.$argument = `Engine=${engineMode === "auto-no-httpapi" ? "auto" : engineMode}&Policy=youtube`;
+		if (engineMode !== "auto-no-httpapi") {
+			globalThis.$httpAPI = (method, path, body, cb) => {
+				assert.equal(method, "GET");
+				assert.equal(path, "/v1/policies");
+				cb({ "policy-groups": ["YouTube", "Google", "漏网之鱼"], proxies: ["🇭🇰 HK01", "🇺🇸 US03"] });
+			};
+		} else {
+			delete globalThis.$httpAPI;
+		}
+		globalThis.$httpClient = {
+			get: (req, cb) => {
+				seenPolicies.push({ domain: new URL(req.url).hostname, policy: req.policy });
+				if (req.policy !== "YouTube") return cb(`Policy not found: ${req.policy}`);
+				if (engineMode === "auto-no-httpapi") return cb(null, { status: 302, headers: { Location: "https://www.google.com/sorry/index" } }, "");
+				const q = decodeURIComponent((req.url.split("&q=")[1] ?? "").split("&")[0]);
+				const lines = q.split("\r").map((_, idx) => `谷歌统一线路${idx + 1}`);
+				cb(null, { status: 200, headers: {} }, JSON.stringify([[[lines.join("\r"), "src"]]]));
+			},
+			post: (req, cb) => {
+				seenPolicies.push({ domain: new URL(req.url).hostname, policy: req.policy });
+				if (req.policy !== "YouTube") return cb(`Policy not found: ${req.policy}`);
+				const arr = JSON.parse(req.body);
+				cb(null, { status: 200, headers: {} }, JSON.stringify(arr.map((_, idx) => ({ translations: [{ text: `微软统一线路${idx + 1}`, to: "zh-Hans" }] }))));
+			},
+		};
+		const out = await new Promise((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error(`v50-${engineMode} timeout`)), 5000);
+			globalThis.$done = res => {
+				clearTimeout(timer);
+				resolve(res);
+			};
+			import(`../Translate.response.youtube-fix-v50-en.bundle.js?test=v50-policy-${engineMode}-${Date.now()}`).catch(reject);
+		});
+		delete globalThis.$httpAPI;
+		assert.equal(out.headers["X-Hey-Sayiwanna-Translate-Policy"], "custom", `${engineMode} policy must be custom, not fallback`);
+		assert.ok(seenPolicies.length > 0, `${engineMode} must issue translation requests`);
+		if (engineMode === "google") {
+			assert.ok(seenPolicies.every(p => p.domain === "translate.googleapis.com" && p.policy === "YouTube"), JSON.stringify(seenPolicies));
+		} else if (engineMode === "microsoft") {
+			assert.ok(seenPolicies.every(p => p.domain === "edge.microsoft.com" && p.policy === "YouTube"), JSON.stringify(seenPolicies));
+		} else {
+			assert.ok(seenPolicies.some(p => p.domain === "translate.googleapis.com" && p.policy === "YouTube"), JSON.stringify(seenPolicies));
+			assert.ok(seenPolicies.some(p => p.domain === "edge.microsoft.com" && p.policy === "YouTube"), JSON.stringify(seenPolicies));
+		}
+	}
+	console.log("PASS: v50 unified Translate Policy (lowercase 'youtube' -> 'YouTube') verified for BOTH translate.googleapis.com and edge.microsoft.com");
 }

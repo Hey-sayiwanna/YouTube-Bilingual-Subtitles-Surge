@@ -1,33 +1,33 @@
-#!name=YouTube 自动简中双语字幕 v48
-#!desc=v48 升级三层翻译保底链路：将已 404 关停的微软旧版 Token 接口更换为新版一步免鉴权接口（edge.microsoft.com/translate/translatetext，省去 Token 握手并加首包探路防并发风暴），并在谷歌与微软均不可用时自动启用 YouTube 官方中文机翻终极托底；v47 分两条路：一小时以内的字幕正常全部逐句翻译、不限时，一小时以上的才限时返回、YouTube 机翻补位，并晚 2.5 秒再取、不和视频起播抢网；v46 修复一小时以上长视频字幕转圈；v45 全新重写零依赖起播自动弹字幕引擎（修复 YouTube 20.x get_watch 多分块漏改与 AudioTrack 默认轨道索引缺失导致不自动出字幕问题）；智能检测本机 Maasea 去广告模块；保留 v43 防谷歌 302 熔断与 v41 三语种断句模型
+#!name=YouTube 自动简中双语字幕 v50
+#!desc=v50 精简模块参数并统一双翻译线路出口接管：移除冗余参数开关（默认常开原声双语字幕），将谷歌（translate.googleapis.com）与微软（edge.microsoft.com）两条字幕翻译线路统一收归「翻译出口策略」参数控制并自动兼容策略组名称大小写（不影响系统与电脑 Office 流量）；v49 对齐微软与谷歌单波全并发起播速度；v48 升级微软一步免鉴权接口与三层翻译保底链路；v47 一小时内视频完整逐句翻译、一小时以上限时补位；v45 零依赖起播自动弹字幕引擎；保留 v43 防谷歌 302 熔断与 v41 三语种断句模型
 #!author=Hey-sayiwanna
 #!homepage=https://github.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge
 #!icon=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/src/assets/icon_rounded.png
 #!category=YouTube
-#!version=48.0
-#!arguments=自动开启字幕:true,去广告联动:auto,翻译引擎:auto,翻译出口策略:跟随规则
-#!arguments-desc=自动开启字幕：true=进入视频自动弹出原声双语字幕（默认）；false=仅在手动点击 CC 时显示双语字幕。\n\n去广告联动：auto=通过 Surge 本地接口自动检测是否启用了 Youtube (Music) Enhance，未安装或未启用时 100% 纯本地独立运行绝不联网拉外部脚本，已启用时自动兼容片头去广告与后台播放；off=强制纯本地独立运行；on=强制联动。\n\n翻译引擎：auto=谷歌优先，被限流后自动切换微软新版免鉴权接口，两者均不可用时自动用 YouTube 官方中文机翻兜底；google=只用谷歌；microsoft=只用微软（也可填 自动/谷歌/微软）。\n\n翻译出口策略：只影响本模块发出的字幕翻译请求走哪个策略，默认 跟随规则；想让翻译和视频走同一节点，填策略组名（如 YouTube，不能含英文逗号）。
+#!version=50.0
+#!arguments=去广告联动:auto,翻译引擎:auto,翻译出口策略:跟随规则
+#!arguments-desc=去广告联动：auto=通过 Surge 本地接口自动检测是否启用了 Youtube (Music) Enhance，未安装或未启用时 100% 纯本地独立运行绝不联网拉外部脚本，已启用时自动兼容片头去广告与后台播放；off=强制纯本地独立运行；on=强制联动。\n\n翻译引擎：auto=谷歌优先，被限流后自动切换微软新版免鉴权接口，两者均不可用时自动用 YouTube 官方中文机翻兜底；google=只用谷歌；microsoft=只用微软（也可填 自动/谷歌/微软）。\n\n翻译出口策略：统一控制本模块发出的谷歌翻译（translate.googleapis.com）与微软翻译（edge.microsoft.com）两条字幕翻译线路走哪个策略组（不影响电脑 Office 或系统其他流量，且自动兼容策略组大小写，如填 youtube 会自动匹配 YouTube），默认 跟随规则；想让翻译和视频走同一节点，填策略组名（如 YouTube，不能含英文逗号）。
 
 [Script]
 
 # 起播自动开启原声字幕轨道（覆盖 iOS 二进制 Protobuf player + get_watch 双域名及 Web JSON player）
-DualSubs.AutoZH.Player.request.json = type=http-request, pattern=^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.*)?$, requires-body=1, max-size=-1, engine=webview, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/player-autocc.v45.js, argument=AutoCC={{{自动开启字幕}}}&AdBlockLink=off
+DualSubs.AutoZH.Player.request.json = type=http-request, pattern=^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.*)?$, requires-body=1, max-size=-1, engine=webview, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/player-autocc.v45.js, argument=AutoCC=true&AdBlockLink=off
 
-DualSubs.AutoZH.Player.response.json = type=http-response, pattern=^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.*)?$, requires-body=1, max-size=-1, engine=webview, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/player-autocc.v45.js, argument=AutoCC={{{自动开启字幕}}}&AdBlockLink=off
+DualSubs.AutoZH.Player.response.json = type=http-response, pattern=^https?:\/\/(www|m|tv)\.youtube\.com\/youtubei\/v1\/player(\?.*)?$, requires-body=1, max-size=-1, engine=webview, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/player-autocc.v45.js, argument=AutoCC=true&AdBlockLink=off
 
-DualSubs.AutoZH.PlayerGetWatch.request.proto = type=http-request, pattern=^https?:\/\/youtubei(?:-att)?\.googleapis\.com\/youtubei\/v1\/(?:player|get_watch)(\?.*)?$, requires-body=1, max-size=262144, binary-body-mode=1, engine=webview, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/player-autocc.v45.js, argument=AutoCC={{{自动开启字幕}}}&AdBlockLink={{{去广告联动}}}
+DualSubs.AutoZH.PlayerGetWatch.request.proto = type=http-request, pattern=^https?:\/\/youtubei(?:-att)?\.googleapis\.com\/youtubei\/v1\/(?:player|get_watch)(\?.*)?$, requires-body=1, max-size=262144, binary-body-mode=1, engine=webview, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/player-autocc.v45.js, argument=AutoCC=true&AdBlockLink={{{去广告联动}}}
 
-DualSubs.AutoZH.PlayerGetWatch.response.proto = type=http-response, pattern=^https?:\/\/youtubei(?:-att)?\.googleapis\.com\/youtubei\/v1\/(?:player|get_watch)(\?.*)?$, requires-body=1, max-size=-1, binary-body-mode=1, timeout=15, engine=webview, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/player-autocc.v45.js, argument=AutoCC={{{自动开启字幕}}}&AdBlockLink={{{去广告联动}}}
+DualSubs.AutoZH.PlayerGetWatch.response.proto = type=http-response, pattern=^https?:\/\/youtubei(?:-att)?\.googleapis\.com\/youtubei\/v1\/(?:player|get_watch)(\?.*)?$, requires-body=1, max-size=-1, binary-body-mode=1, timeout=15, engine=webview, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/player-autocc.v45.js, argument=AutoCC=true&AdBlockLink={{{去广告联动}}}
 
 DualSubs.AutoZH.TimedText.request = type=http-request, pattern=^https?:\/\/(www|m)\.youtube\.com\/api\/timedtext(\?.*)?$, script-path=https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge/main/force_translate_request.js
 
 # v45 三个字幕响应脚本按 timedtext 请求的 lang= 参数互斥分流（只会命中其中一个）：
-#   英文 lang=en*        -> v48-en    （英文断句模型）
-#   日韩 lang=ja* / ko*  -> v48-cjk   （日语+韩语断句模型）
-#   其他所有语言          -> v48-other （无模型，通用标准 + 中文原样清理）
-DualSubs.AutoZH.TimedText.Translate.response.EN = type=http-response, pattern=^https?:\/\/(www|m)\.youtube\.com\/api\/timedtext(?=\?)(?=.*subtype=Translate)(?=.*[?&]lang=en(?:[-_][^&]*)?(?:&|$)).*$, requires-body=1, max-size=-1, timeout=60, engine=webview, script-path=https://cdn.jsdelivr.net/gh/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge@main/Translate.response.youtube-fix-v48-en.bundle.js, argument=Type=Translate&Types=Translate&AutoCC=true&Position=Forward&Vendor=Google&ShowOnly=false&Languages%5B0%5D=AUTO&Languages%5B1%5D=ZH-HANS&LogLevel=WARN&Engine={{{翻译引擎}}}&Policy={{{翻译出口策略}}}
-DualSubs.AutoZH.TimedText.Translate.response.CJK = type=http-response, pattern=^https?:\/\/(www|m)\.youtube\.com\/api\/timedtext(?=\?)(?=.*subtype=Translate)(?=.*[?&]lang=(?:ja|ko)(?:[-_][^&]*)?(?:&|$)).*$, requires-body=1, max-size=-1, timeout=60, engine=webview, script-path=https://cdn.jsdelivr.net/gh/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge@main/Translate.response.youtube-fix-v48-cjk.bundle.js, argument=Type=Translate&Types=Translate&AutoCC=true&Position=Forward&Vendor=Google&ShowOnly=false&Languages%5B0%5D=AUTO&Languages%5B1%5D=ZH-HANS&LogLevel=WARN&Engine={{{翻译引擎}}}&Policy={{{翻译出口策略}}}
-DualSubs.AutoZH.TimedText.Translate.response.Other = type=http-response, pattern=^https?:\/\/(www|m)\.youtube\.com\/api\/timedtext(?=\?)(?=.*subtype=Translate)(?!.*[?&]lang=(?:en|ja|ko)(?:[-_][^&]*)?(?:&|$)).*$, requires-body=1, max-size=-1, timeout=60, engine=webview, script-path=https://cdn.jsdelivr.net/gh/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge@main/Translate.response.youtube-fix-v48-other.bundle.js, argument=Type=Translate&Types=Translate&AutoCC=true&Position=Forward&Vendor=Google&ShowOnly=false&Languages%5B0%5D=AUTO&Languages%5B1%5D=ZH-HANS&LogLevel=WARN&Engine={{{翻译引擎}}}&Policy={{{翻译出口策略}}}
+#   英文 lang=en*        -> v50-en    （英文断句模型）
+#   日韩 lang=ja* / ko*  -> v50-cjk   （日语+韩语断句模型）
+#   其他所有语言          -> v50-other （无模型，通用标准 + 中文原样清理）
+DualSubs.AutoZH.TimedText.Translate.response.EN = type=http-response, pattern=^https?:\/\/(www|m)\.youtube\.com\/api\/timedtext(?=\?)(?=.*subtype=Translate)(?=.*[?&]lang=en(?:[-_][^&]*)?(?:&|$)).*$, requires-body=1, max-size=-1, timeout=60, engine=webview, script-path=https://cdn.jsdelivr.net/gh/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge@main/Translate.response.youtube-fix-v50-en.bundle.js, argument=Type=Translate&Types=Translate&AutoCC=true&Position=Forward&Vendor=Google&ShowOnly=false&Languages%5B0%5D=AUTO&Languages%5B1%5D=ZH-HANS&LogLevel=WARN&Engine={{{翻译引擎}}}&Policy={{{翻译出口策略}}}
+DualSubs.AutoZH.TimedText.Translate.response.CJK = type=http-response, pattern=^https?:\/\/(www|m)\.youtube\.com\/api\/timedtext(?=\?)(?=.*subtype=Translate)(?=.*[?&]lang=(?:ja|ko)(?:[-_][^&]*)?(?:&|$)).*$, requires-body=1, max-size=-1, timeout=60, engine=webview, script-path=https://cdn.jsdelivr.net/gh/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge@main/Translate.response.youtube-fix-v50-cjk.bundle.js, argument=Type=Translate&Types=Translate&AutoCC=true&Position=Forward&Vendor=Google&ShowOnly=false&Languages%5B0%5D=AUTO&Languages%5B1%5D=ZH-HANS&LogLevel=WARN&Engine={{{翻译引擎}}}&Policy={{{翻译出口策略}}}
+DualSubs.AutoZH.TimedText.Translate.response.Other = type=http-response, pattern=^https?:\/\/(www|m)\.youtube\.com\/api\/timedtext(?=\?)(?=.*subtype=Translate)(?!.*[?&]lang=(?:en|ja|ko)(?:[-_][^&]*)?(?:&|$)).*$, requires-body=1, max-size=-1, timeout=60, engine=webview, script-path=https://cdn.jsdelivr.net/gh/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge@main/Translate.response.youtube-fix-v50-other.bundle.js, argument=Type=Translate&Types=Translate&AutoCC=true&Position=Forward&Vendor=Google&ShowOnly=false&Languages%5B0%5D=AUTO&Languages%5B1%5D=ZH-HANS&LogLevel=WARN&Engine={{{翻译引擎}}}&Policy={{{翻译出口策略}}}
 
 [MITM]
 hostname = %APPEND% www.youtube.com, m.youtube.com, tv.youtube.com, youtubei.googleapis.com, youtubei-att.googleapis.com
