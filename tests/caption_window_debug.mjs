@@ -1,10 +1,6 @@
-// v46: long captions never hit the app's ~8 s caption timeout and stay fully
-// bilingual without any user action:
-//  - Google translates in time order until the budget (5 s after the script started);
-//  - cues Google has not finished are filled from YouTube's own Chinese track
-//    (same signed URL + tlang=zh-Hans, fetched in parallel for captions > 40 min);
-//  - Google results are cached per track, so the next load of the same video
-//    shows more Google-quality lines.
+// v46/v47/v48: long captions never hit the app's ~8 s caption timeout and stay
+// fully bilingual without any user action, and v48 adds Tier-3 YouTube native
+// emergency rescue on < 1 h captions when both Google and Microsoft fail.
 import assert from "node:assert/strict";
 import XML from "../src/XML/XML.mjs";
 
@@ -19,9 +15,10 @@ function makeStore() {
 	return { data, read: key => data[key] ?? null, write: (value, key) => ((data[key] = value), true) };
 }
 
-async function run({ url, body, store = null, googleDelay = 2, native = null, nativeDelay = 50, nativeStatus = 200, testName }) {
+async function run({ url, body, store = null, googleStatus = 200, googleDelay = 2, msStatus = 503, native = null, nativeDelay = 50, nativeStatus = 200, testName }) {
 	const sentRows = [];
 	const nativeURLs = [];
+	const msRequests = [];
 	let active = 0;
 	let maxActive = 0;
 	const begun = Date.now();
@@ -41,6 +38,10 @@ async function run({ url, body, store = null, googleDelay = 2, native = null, na
 				setTimeout(() => callback(null, { status: nativeStatus, headers: {} }, native ?? ""), nativeDelay);
 				return;
 			}
+			if (googleStatus === 302) {
+				setTimeout(() => callback(null, { status: 302, headers: { Location: "https://www.google.com/sorry/index" } }, ""), googleDelay);
+				return;
+			}
 			const rows = new URL(request.url).searchParams.get("q").split(/\r/);
 			sentRows.push(...rows);
 			active += 1;
@@ -51,6 +52,16 @@ async function run({ url, body, store = null, googleDelay = 2, native = null, na
 			}, googleDelay);
 		},
 		post(request, callback) {
+			if (request.url.includes("edge.microsoft.com/translate/translatetext")) {
+				msRequests.push(request);
+				if (msStatus !== 200) {
+					setTimeout(() => callback(null, { status: msStatus, headers: {} }, ""), 5);
+					return;
+				}
+				const payload = JSON.parse(request.body);
+				setTimeout(() => callback(null, { status: 200, headers: {} }, JSON.stringify(payload.map(row => ({ translations: [{ text: `微软:${row}` }] })))), 5);
+				return;
+			}
 			callback(new Error(`unexpected POST ${request.url}`));
 		},
 	};
@@ -58,13 +69,13 @@ async function run({ url, body, store = null, googleDelay = 2, native = null, na
 	const done = new Promise(resolve => (finish = resolve));
 	globalThis.$done = value => finish(value);
 	const started = Date.now();
-	await import(`../Translate.response.youtube-fix-v47-en.bundle.js?test=${testName}-${Date.now()}`);
+	await import(`../Translate.response.youtube-fix-v48-en.bundle.js?test=${testName}-${Date.now()}`);
 	const output = await done;
 	const elapsed = Date.now() - started;
 	const cues = [].concat(XML.parse(output.body).timedtext.body.p ?? []);
 	const google = (output.body.match(/&#x000A;译:/gu) ?? []).length;
 	const nativeLines = (output.body.match(/&#x000A;官方机翻/gu) ?? []).length;
-	return { output, cues, google, nativeLines, sentRows, nativeURLs, nativeAt, maxActive, elapsed, header: output.headers["X-Hey-Sayiwanna-Caption-Fill"] };
+	return { output, cues, google, nativeLines, sentRows, nativeURLs, msRequests, nativeAt, maxActive, elapsed, header: output.headers["X-Hey-Sayiwanna-Caption-Fill"] };
 }
 
 // 1) Long caption, fast Google: everything by Google, native fetched in parallel but unused.
@@ -128,10 +139,10 @@ let slowStore;
 	console.log("PASS: native unavailable → Google part only, still in time");
 }
 
-// 4) Short caption: no native request, everything by Google as before.
+// 4) Short caption: no native request when Google succeeds.
 {
 	const r = await run({ url: "https://www.youtube.com/api/timedtext?v=short&lang=en&format=srv3&subtype=Translate", body: official(300, 3000), native: nativeChinese(300, 3000), testName: "short" });
-	assert.equal(r.nativeURLs.length, 0, "no extra request for captions under 40 minutes");
+	assert.equal(r.nativeURLs.length, 0, "no extra request for captions under 60 minutes when Google succeeds");
 	assert.equal(r.google, r.cues.length);
 	assert.match(r.header, /deadline=ok/);
 	console.log("PASS: short caption unchanged", r.header);
@@ -188,15 +199,36 @@ let slowStore;
 	console.log(`PASS: gap fill (${r.header})`);
 }
 
-// 9) v47: under an hour → all Google, however long it takes; YouTube's Chinese is never requested.
+// 9) v47: under an hour → all Google when Google is merely slow, YouTube's Chinese is never requested.
 {
 	const r = await run({ url: "https://www.youtube.com/api/timedtext?v=under1h&lang=en&format=srv3&subtype=Translate", body: official(1000, 3400), native: nativeChinese(1000, 3400), googleDelay: 2200, testName: "under-hour-slow" });
 	await new Promise(resolve => setTimeout(resolve, 1700));
-	assert.equal(r.nativeURLs.length, 0, "no YouTube Chinese under an hour");
+	assert.equal(r.nativeURLs.length, 0, "no YouTube Chinese under an hour when Google succeeds");
 	assert.match(r.header, /google=1000\/1000; cached=0; new=1000; native=0\(off\); deadline=ok/);
 	assert.ok(r.elapsed > 5500, `waited for Google past the long-caption limit (${r.elapsed}ms)`);
 	console.log(`PASS: under an hour all Google (${r.header}, ${r.elapsed}ms)`);
 }
 
-console.log("PASS: v47 two paths (under 1 h all Google; 1 h+ budget + YouTube Chinese fill + cache)");
+// 10) v48: under an hour, Google 302 + Microsoft 503 → Tier-3 YouTube native rescues 100% of cues without caching machine translation!
+{
+	const emergencyStore = makeStore();
+	const r = await run({
+		url: "https://www.youtube.com/api/timedtext?v=under1h-rescue&lang=en&format=srv3&subtype=Translate",
+		body: official(80, 3000),
+		native: nativeChinese(80, 3000),
+		store: emergencyStore,
+		googleStatus: 302,
+		msStatus: 503,
+		testName: "under-hour-tier3-rescue",
+	});
+	assert.equal(r.nativeURLs.length, 1, "Tier-3 YouTube native requested on demand when Google + Microsoft both fail");
+	assert.equal(r.nativeLines, 80, "all 80 cues rescued by YouTube native Chinese track");
+	assert.ok(r.msRequests.length <= 2, `single-leader probe must cap failed Microsoft calls to <=2, got ${r.msRequests.length}`);
+	assert.equal(r.output.headers["X-Hey-Sayiwanna-Translate-Provider"], "youtube-native-fallback");
+	assert.match(r.header, /google=0\/80; cached=0; new=0; native=80\(ok\); deadline=ok/);
+	assert.equal(emergencyStore.data["HeySayiwanna.YouTubeBilingual.v46.captionCache"], undefined, "emergency native fallback must not pollute persistent cache");
+	console.log(`PASS: v48 Tier-3 YouTube native emergency rescue (${r.header}, msProbes=${r.msRequests.length}, ${r.elapsed}ms)`);
+}
+
+console.log("PASS: v48 two paths + Tier-3 emergency fallback verified");
 process.exit(0);

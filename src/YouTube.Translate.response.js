@@ -39,6 +39,7 @@ const SETTINGS = Object.freeze({
 	BroadcastBatchSize: 120,
 	BroadcastMaxConcurrency: 6,
 	BroadcastQueueThreshold: 24,
+	MicrosoftMaxConcurrency: 6,
 	// v46: long captions. The app gives up on a caption request after ~8 s, so
 	// waiting for Google stops TranslateBudgetMs after the script started; cues
 	// Google has not finished by then are filled from YouTube's own Chinese
@@ -47,11 +48,13 @@ const SETTINGS = Object.freeze({
 	// track, so later loads of the same video show more Google-quality lines.
 	TranslateBudgetMs: 5500,
 	NativeExtraWaitMs: 1200,
+	EmergencyNativeBudgetMs: 7000,
 	// v47: two paths. Captions shorter than LongCaptionMinutes are translated
-	// by Google completely, with no time limit and no YouTube Chinese (same as
-	// v45). Only longer captions use the time limit + YouTube Chinese filler,
-	// whose request starts NativeStartDelayMs later so it does not compete with
-	// the first video data (and is skipped if Google is already done).
+	// by Google completely, with no time limit and no YouTube Chinese when Google
+	// or Microsoft succeeds. Only longer captions prefetch YouTube Chinese filler
+	// (starting NativeStartDelayMs later so it does not compete with video start).
+	// v48: if auto mode hits both Google and Microsoft failures on a <60m video,
+	// YouTube's own Chinese track is fetched on demand as Tier-3 emergency fallback.
 	LongCaptionMinutes: 60,
 	NativeStartDelayMs: 2500,
 	CacheKey: "HeySayiwanna.YouTubeBilingual.v46.captionCache",
@@ -60,8 +63,8 @@ const SETTINGS = Object.freeze({
 });
 const SCRIPT_STARTED_AT = Date.now();
 
-// v43 module arguments (Surge module page):
-//   Engine: auto (default, Google first, Microsoft Edge after Google rate-limits)
+// v43/v48 module arguments (Surge module page):
+//   Engine: auto (default: Google -> Microsoft Edge 1-step translatetext -> YouTube native tlang=zh-Hans)
 //           google (Google only) | microsoft (Microsoft Edge only)
 //   Policy: Surge policy / policy group name used only by this script's
 //           translation requests ($httpClient "policy"); empty = follow rules.
@@ -70,7 +73,7 @@ Console.logLevel = SCRIPT_ARGUMENTS.LogLevel || "WARN";
 const TRANSLATE_ENGINE = normalizeTranslateEngine(SCRIPT_ARGUMENTS.Engine);
 const TRANSLATE_POLICY = normalizeTranslatePolicy(SCRIPT_ARGUMENTS.Policy);
 const TRANSLATE_DEADLINE_AT = SCRIPT_STARTED_AT + SETTINGS.TranslateBudgetMs;
-Console.warn(`Hey-sayiwanna YouTube Translate FIX 47 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
+Console.warn(`Hey-sayiwanna YouTube Translate FIX 48 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
 Console.warn("YouTube standalone settings active; BoxJs bypassed");
 
 let googleRateLimited = false;
@@ -78,9 +81,11 @@ let usedMicrosoftFallback = false;
 let googleSucceededCount = 0;
 let microsoftSucceededCount = 0;
 let microsoftExhausted = false;
+let microsoftVerified = false;
+let microsoftProbePromise = null;
+let microsoftActiveCount = 0;
+let microsoftWaitQueue = [];
 let policyUsable = Boolean(TRANSLATE_POLICY);
-let microsoftEdgeToken = "";
-let microsoftTokenPromise = null;
 let translateDeadlineHit = false;
 let longCaption = false;
 let googleFinished = false;
@@ -91,6 +96,10 @@ let googleFinished = false;
 	googleSucceededCount = 0;
 	microsoftSucceededCount = 0;
 	microsoftExhausted = false;
+	microsoftVerified = false;
+	microsoftProbePromise = null;
+	microsoftActiveCount = 0;
+	microsoftWaitQueue = [];
 	policyUsable = Boolean(TRANSLATE_POLICY);
 	translateDeadlineHit = false;
 
@@ -101,13 +110,13 @@ let googleFinished = false;
 	const isAutomaticCaption = detectYouTubeAutomaticCaption(requestURL);
 	const isBroadcastCaption = !isAutomaticCaption && detectYouTubeBroadcastCaption(requestURL, body);
 	if (!body?.timedtext) {
-		Console.warn("YouTube FIX 47 skipped: response is not timedtext XML");
+		Console.warn("YouTube FIX 48 skipped: response is not timedtext XML");
 		return;
 	}
 	const chineseSource = detectYouTubeChineseCaption(requestURL, body);
 	if (chineseSource.detected) {
 		$response.headers = $response.headers ?? {};
-		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "47";
+		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "48";
 		$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 		$response.headers["X-Hey-Sayiwanna-Caption-Mode"] = "chinese-pass-through";
 		$response.headers["X-Hey-Sayiwanna-Chinese-Source"] = chineseSource.reason;
@@ -123,11 +132,10 @@ let googleFinished = false;
 		return;
 	}
 
-	// v47: only captions of an hour or more take the long path (time limit +
-	// YouTube's own Chinese as a filler); shorter ones are all Google.
+	// v47: only captions of an hour or more prefetch YouTube's Chinese track at 2.5 s;
+	// shorter ones translate completely with zero YouTube prefetch unless Tier 1 + Tier 2 both fail.
 	longCaption = captionLastStart(body) >= SETTINGS.LongCaptionMinutes * 60000;
 	googleFinished = false;
-	// skipped entirely when Google is already done by then
 	const nativePromise = longCaption ? delay(SETTINGS.NativeStartDelayMs).then(() => (googleFinished ? null : fetchNativeChineseCaption(requestURL))) : null;
 
 	ensureYouTubeTimedTextRows(body, 2);
@@ -194,9 +202,9 @@ let googleFinished = false;
 	Console.info(`XML fullText count: ${fullText.length}`);
 	Console.info(`YouTube srv3 segmented paragraph count: ${parsedParagraphs.filter(item => item.segmented).length}`);
 
-	// v46: reuse cached Google translations of this track, translate the rest
-	// (in time order) until the budget is used up, then fill what is still
-	// missing from YouTube's own Chinese translation.
+	// v46: reuse cached translations of this track, translate the rest (in time
+	// order) until finished or budget used up, then fill any remaining gaps from
+	// YouTube's own Chinese translation when eligible.
 	const cacheKey = buildCaptionCacheKey(requestURL, BUNDLE_ID);
 	const textHash = hashRows(sendText);
 	const cachedRows = readCaptionCache(cacheKey, textHash);
@@ -221,7 +229,7 @@ let googleFinished = false;
 		sentTranslation = pendingResult.rows;
 	}
 	if (!Array.isArray(sentTranslation)) sentTranslation = [];
-	if (pendingResult.complete && !translateDeadlineHit) googleFinished = true;
+	if (pendingResult.complete && !translateDeadlineHit && !googleRateLimited && !microsoftExhausted) googleFinished = true;
 	let newlyTranslated = 0;
 	pending.forEach((position, offset) => {
 		const value = normalizeTranslation(sentTranslation[offset]);
@@ -237,13 +245,23 @@ let googleFinished = false;
 	});
 	const translatedTotal = known.filter(Boolean).length;
 
-	// Fill cues Google did not finish (deadline / rate limit) from YouTube's own Chinese track.
+	// Fill cues external translators did not finish:
+	// - Long captions (>= 60 min): from the 2.5s prefetched nativePromise (v46/v47).
+	// - Short captions (< 60 min): on demand as Tier-3 emergency rescue in auto mode
+	//   ONLY when both Google and Microsoft failed (v48).
 	let nativeFilled = 0;
 	let nativeState = nativePromise ? "unused" : "off";
 	if (translatedTotal < sendText.length) {
 		const missing = sendIndexes.filter(index => !translation[index]);
-		const nativeCues = nativePromise ? await waitNative(nativePromise) : null;
-		nativeState = !nativePromise ? "off" : nativeCues ? "ok" : "failed";
+		let nativeCues = null;
+		if (nativePromise) {
+			nativeCues = await waitNative(nativePromise);
+			nativeState = nativeCues ? "ok" : "failed";
+		} else if (TRANSLATE_ENGINE === "auto" && googleRateLimited && microsoftExhausted) {
+			Console.warn("YouTube v48 Tier-3 fallback: Google and Microsoft both unavailable; fetching YouTube native Chinese track");
+			nativeCues = await waitEmergencyNative(fetchNativeChineseCaption(requestURL));
+			nativeState = nativeCues ? "ok" : "failed";
+		}
 		if (nativeCues?.length) {
 			const fills = mapNativeCuesToParagraphs(paragraphs, missing, nativeCues);
 			for (const [index, text] of fills) {
@@ -272,12 +290,16 @@ let googleFinished = false;
 					? "google+microsoft-fallback"
 					: "microsoft-fallback"
 				: googleRateLimited
-					? "rate-limited-passthrough"
+					? nativeFilled > 0 && translatedTotal === 0
+						? "youtube-native-fallback"
+						: nativeFilled > 0
+							? "google+youtube-native-fallback"
+							: "rate-limited-passthrough"
 					: "google";
 
 	$response.body = XML.stringify(body);
 	$response.headers = $response.headers ?? {};
-	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "47";
+	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "48";
 	$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 	$response.headers["X-Hey-Sayiwanna-ASR-Mode"] = asrMode;
 	$response.headers["X-Hey-Sayiwanna-Bundle"] = BUNDLE_ID;
@@ -374,17 +396,61 @@ async function translateWithFallback(part) {
 	return fallbackResult;
 }
 
+function acquireMicrosoftSlot() {
+	if (microsoftActiveCount < SETTINGS.MicrosoftMaxConcurrency) {
+		microsoftActiveCount += 1;
+		return Promise.resolve();
+	}
+	return new Promise(resolve => {
+		microsoftWaitQueue.push(resolve);
+	});
+}
+
+function releaseMicrosoftSlot() {
+	const next = microsoftWaitQueue.shift();
+	if (next) next();
+	else microsoftActiveCount = Math.max(0, microsoftActiveCount - 1);
+}
+
 async function translateWithMicrosoft(part) {
-	// Once Microsoft has failed every retry for this caption, later batches
-	// skip it immediately instead of repeating the same failing requests.
+	// Once Microsoft has failed its retry budget for this caption, later batches
+	// skip it immediately instead of repeating failing requests.
 	if (microsoftExhausted) throw createExhaustedError("Microsoft Edge Translate already failed for this caption");
+	if (!microsoftVerified) {
+		if (!microsoftProbePromise) {
+			// Single-leader probe: verify Microsoft with the first arriving batch
+			// before unleashing remaining concurrent workers.
+			let releaseProbe;
+			microsoftProbePromise = new Promise(resolve => {
+				releaseProbe = resolve;
+			});
+			try {
+				const result = await retry(() => microsoftTranslate(part), 1, 300, true);
+				microsoftVerified = true;
+				microsoftSucceededCount += 1;
+				return result;
+			} catch (error) {
+				microsoftExhausted = true;
+				throw createExhaustedError(`Microsoft Edge Translate failed: ${error?.message ?? error}`);
+			} finally {
+				microsoftProbePromise = null;
+				releaseProbe();
+			}
+		}
+		await microsoftProbePromise;
+		if (microsoftExhausted) throw createExhaustedError("Microsoft Edge Translate already failed for this caption");
+	}
+	await acquireMicrosoftSlot();
 	try {
-		const result = await retry(() => microsoftTranslate(part), 2, 400, true);
+		if (microsoftExhausted) throw createExhaustedError("Microsoft Edge Translate already failed for this caption");
+		const result = await retry(() => microsoftTranslate(part), 1, 300, true);
 		microsoftSucceededCount += 1;
 		return result;
 	} catch (error) {
 		microsoftExhausted = true;
 		throw createExhaustedError(`Microsoft Edge Translate failed: ${error?.message ?? error}`);
+	} finally {
+		releaseMicrosoftSlot();
 	}
 }
 
@@ -467,35 +533,6 @@ async function googleTranslate(text) {
 	return translated.split(/\r/);
 }
 
-async function getMicrosoftEdgeToken() {
-	if (microsoftEdgeToken) return microsoftEdgeToken;
-	if (!microsoftTokenPromise) {
-		microsoftTokenPromise = translateFetch({
-			method: "GET",
-			url: "https://edge.microsoft.com/translate/auth",
-			headers: {
-				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
-			},
-			redirection: false,
-			timeout: 10,
-		})
-			.then(response => {
-				const status = Number(response?.statusCode ?? response?.status ?? 200);
-				const token = String(response?.body ?? "").trim();
-				if (status === 429) throw createRateLimitError("Edge auth HTTP 429");
-				if (status < 200 || status >= 300 || !token || token.startsWith("<") || !token.includes(".")) {
-					throw new Error(`Edge auth HTTP ${status}`);
-				}
-				microsoftEdgeToken = token;
-				return token;
-			})
-			.finally(() => {
-				microsoftTokenPromise = null;
-			});
-	}
-	return await microsoftTokenPromise;
-}
-
 function chunkForMicrosoft(rows, maxItems = 80, maxChars = 4000) {
 	const batches = [];
 	let current = [];
@@ -514,37 +551,40 @@ function chunkForMicrosoft(rows, maxItems = 80, maxChars = 4000) {
 	return batches;
 }
 
+// v48: 1-step keyless Microsoft Edge endpoint (replaces closed /translate/auth + cognitive API).
+// Note: `from=` MUST be empty string for automatic language detection (`from=auto` returns 400),
+// and server array limit is 100 items max (kept safely at <= 80 items / 4000 chars).
 async function microsoftTranslate(text) {
-	const rows = Array.isArray(text) ? text : [text];
+	const rows = (Array.isArray(text) ? text : [text]).map(item => String(item ?? ""));
 	const subBatches = chunkForMicrosoft(rows, 80, 4000);
 	const results = [];
 	for (const sub of subBatches) {
-		const token = await getMicrosoftEdgeToken();
 		const response = await translateFetch({
 			method: "POST",
-			url: "https://api-edge.cognitive.microsofttranslator.com/translate?api-version=3.0&to=zh-Hans",
+			url: "https://edge.microsoft.com/translate/translatetext?from=&to=zh-Hans&isEnterpriseClient=false",
 			headers: {
-				Authorization: `Bearer ${token}`,
+				Accept: "*/*",
 				"Content-Type": "application/json; charset=utf-8",
 				"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
 			},
-			body: JSON.stringify(sub.map(item => ({ Text: item }))),
+			body: JSON.stringify(sub),
 			redirection: false,
-			timeout: 15,
+			timeout: 10,
 		});
 		const status = Number(response?.statusCode ?? response?.status ?? 200);
-		if (status === 401 || status === 403) {
-			microsoftEdgeToken = "";
+		const rawBody = String(response?.body ?? "");
+		if (status === 429 || status === 403 || (status >= 300 && status < 400)) {
+			throw createRateLimitError(`Microsoft HTTP ${status}`);
+		}
+		if (status < 200 || status >= 300 || rawBody.trimStart().startsWith("<")) {
 			throw new Error(`Microsoft HTTP ${status}`);
 		}
-		if (status === 429) throw createRateLimitError("Microsoft HTTP 429");
-		if (status < 200 || status >= 300) throw new Error(`Microsoft HTTP ${status}`);
-		const parsed = JSON.parse(String(response?.body ?? "[]"));
+		const parsed = JSON.parse(rawBody || "[]");
 		if (!Array.isArray(parsed) || parsed.length !== sub.length) {
 			throw new Error(`Microsoft Translate row mismatch: expected=${sub.length}, received=${Array.isArray(parsed) ? parsed.length : -1}`);
 		}
 		for (const item of parsed) {
-			results.push(item?.translations?.[0]?.text ?? "");
+			results.push(String(item?.translations?.[0]?.text ?? "").replace(/\r\n?/g, "\n"));
 		}
 	}
 	return results;
@@ -575,11 +615,11 @@ async function translateFetch(request) {
 async function translateWithinBudget(method, text, isAutomaticCaption, isBroadcastCaption) {
 	const sink = new Array(text.length);
 	if (!longCaption) {
-		// v47: shorter than an hour → wait for Google to finish, no time limit.
+		// v47: shorter than an hour → wait for external translator to finish, no time limit.
 		return Translator(method, text, isAutomaticCaption, isBroadcastCaption, sink).then(
 			rows => ({ rows, complete: true }),
 			error => {
-				Console.error(`YouTube v47 translation failed: ${error?.message ?? error}`);
+				Console.error(`YouTube v48 translation failed: ${error?.message ?? error}`);
 				return { rows: sink, complete: false };
 			},
 		);
@@ -679,6 +719,17 @@ async function fetchNativeChineseCaption(requestURL) {
 
 async function waitNative(promise) {
 	const remaining = Math.max(0, TRANSLATE_DEADLINE_AT + SETTINGS.NativeExtraWaitMs - Date.now());
+	let timer = null;
+	const timeout = new Promise(resolve => {
+		timer = setTimeout(() => resolve(null), remaining);
+	});
+	const result = await Promise.race([promise, timeout]);
+	if (timer !== null && typeof clearTimeout === "function") clearTimeout(timer);
+	return result;
+}
+
+async function waitEmergencyNative(promise) {
+	const remaining = Math.max(1500, Math.min(4500, SETTINGS.EmergencyNativeBudgetMs - (Date.now() - SCRIPT_STARTED_AT)));
 	let timer = null;
 	const timeout = new Promise(resolve => {
 		timer = setTimeout(() => resolve(null), remaining);

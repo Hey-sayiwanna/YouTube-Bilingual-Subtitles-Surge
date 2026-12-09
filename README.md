@@ -26,10 +26,14 @@ https://raw.githubusercontent.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surg
 | --- | --- | --- |
 | `自动开启字幕` | `true` | `true`：进入视频自动弹出原声双语字幕；`false`：只在手动点 `CC` 时显示双语 |
 | `去广告联动` | `auto` | `auto`：用 Surge 本机接口检测是否启用了 `Youtube (Music) Enhance`，没启用就纯本地运行、不联网；`off`：始终纯本地运行；`on`：始终联动 |
-| `翻译引擎` | `auto` | `auto`（谷歌优先，被限流后自动切微软）/ `google` / `microsoft`（也可填 `自动` / `谷歌` / `微软`） |
+| `翻译引擎` | `auto` | `auto`（谷歌优先，被限流后自动切微软新版免鉴权接口，两者均不可用时用 YouTube 官方机翻兜底）/ `google` / `microsoft`（也可填 `自动` / `谷歌` / `微软`） |
 | `翻译出口策略` | `跟随规则` | 只给字幕翻译请求指定策略组名（如 `YouTube`），名字不存在时自动退回按规则走 |
 
 ## 更新日志
+
+### 2026-12-09
+
+- **v48**：修复微软保底并升级三层兜底链路。将已 `404` 关停的微软旧版 Token 接口更换为新版一步免鉴权接口（`edge.microsoft.com/translate/translatetext`，省去 Token 握手并加首包探路防并发风暴）；当谷歌与微软均不可用时，一小时以内的视频也会自动启用 YouTube 官方中文机翻兜底，确保始终有双语字幕；清理上一版之前的 `v46` 旧文件。
 
 ### 2026-12-02
 
