@@ -9,8 +9,9 @@ const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(path.join(projectRoot, "package.json"), "utf8"));
 
 // v50 unifies Google & Microsoft translation outbound policy with case-insensitive Surge group matching and keeps Google batching 100% identical to v47.
+// v51 packs Microsoft (Engine=microsoft) captions into a few large POST batches (fewer proxy connection setups) with adaptive split; Google batching unchanged.
 const bundles = { en: "en", cjk: "cjk", other: "other" };
-const fileVersion = { en: "v50", cjk: "v50", other: "v50" };
+const fileVersion = { en: "v51", cjk: "v51", other: "v51" };
 
 export default Object.entries(bundles).map(([name, profile]) =>
 	defineConfig({

@@ -58,6 +58,14 @@ const SETTINGS = Object.freeze({
 	// (direct 1-wave parallel launch with zero leader-probe serialization when
 	// Engine=microsoft, and parallel sub-batch execution for 120-row official chunks).
 	LongCaptionMinutes: 60,
+	// v51: Microsoft is a JSON POST (no URL length limit like Google's GET), so
+	// with Engine=microsoft the caption is packed into a few large batches. Each
+	// request through the proxy pays ~0.5-1 s of fresh connection setup, so 1-2
+	// big requests beat 10+ parallel small ones (and stop competing with video
+	// start). A batch the server rejects is split in half and retried.
+	MicrosoftBatchRows: 250,
+	MicrosoftBatchChars: 8000,
+	MicrosoftSplitMinRows: 40,
 	NativeStartDelayMs: 2500,
 	CacheKey: "HeySayiwanna.YouTubeBilingual.v46.captionCache",
 	CacheMaxTracks: 8,
@@ -75,7 +83,7 @@ Console.logLevel = SCRIPT_ARGUMENTS.LogLevel || "WARN";
 const TRANSLATE_ENGINE = normalizeTranslateEngine(SCRIPT_ARGUMENTS.Engine);
 const TRANSLATE_POLICY = normalizeTranslatePolicy(SCRIPT_ARGUMENTS.Policy);
 const TRANSLATE_DEADLINE_AT = SCRIPT_STARTED_AT + SETTINGS.TranslateBudgetMs;
-Console.warn(`Hey-sayiwanna YouTube Translate FIX 50 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
+Console.warn(`Hey-sayiwanna YouTube Translate FIX 51 active: engine=${TRANSLATE_ENGINE}, policy=${TRANSLATE_POLICY || "rule"}`);
 Console.warn("YouTube standalone settings active; BoxJs bypassed");
 
 let googleRateLimited = false;
@@ -111,13 +119,13 @@ let googleFinished = false;
 	const isAutomaticCaption = detectYouTubeAutomaticCaption(requestURL);
 	const isBroadcastCaption = !isAutomaticCaption && detectYouTubeBroadcastCaption(requestURL, body);
 	if (!body?.timedtext) {
-		Console.warn("YouTube FIX 50 skipped: response is not timedtext XML");
+		Console.warn("YouTube FIX 51 skipped: response is not timedtext XML");
 		return;
 	}
 	const chineseSource = detectYouTubeChineseCaption(requestURL, body);
 	if (chineseSource.detected) {
 		$response.headers = $response.headers ?? {};
-		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "50";
+		$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "51";
 		$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 		$response.headers["X-Hey-Sayiwanna-Caption-Mode"] = "chinese-pass-through";
 		$response.headers["X-Hey-Sayiwanna-Chinese-Source"] = chineseSource.reason;
@@ -301,7 +309,7 @@ let googleFinished = false;
 
 	$response.body = XML.stringify(body);
 	$response.headers = $response.headers ?? {};
-	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "50";
+	$response.headers["X-Hey-Sayiwanna-YouTube-Fix"] = "51";
 	$response.headers["X-Hey-Sayiwanna-Settings"] = "standalone-no-boxjs";
 	$response.headers["X-Hey-Sayiwanna-ASR-Mode"] = asrMode;
 	$response.headers["X-Hey-Sayiwanna-Bundle"] = BUNDLE_ID;
@@ -348,6 +356,10 @@ async function Translator(method = "Part", text = [], isAutomaticCaption = false
 			return chunkByEncodedLength(part, SETTINGS.OfficialMaxEncodedLength);
 		});
 		if (oversizedBatches) Console.info(`YouTube official oversized batch guard: split=${oversizedBatches}, batches=${parts.length}, splitMaxEncoded=${SETTINGS.OfficialMaxEncodedLength}`);
+	}
+	if (TRANSLATE_ENGINE === "microsoft") {
+		parts = chunkForMicrosoft(text, SETTINGS.MicrosoftBatchRows, SETTINGS.MicrosoftBatchChars);
+		Console.info(`YouTube v51 Microsoft batches: rows=${text.length}, batches=${parts.length}`);
 	}
 	const captionType = isAutomaticCaption ? "ASR" : isBroadcastCaption ? "broadcast" : "official";
 	const useBoundedQueue = isAutomaticCaption || isBroadcastCaption ? parts.length > queueThreshold : parts.length > 1;
@@ -561,11 +573,16 @@ async function microsoftTranslateSubBatch(sub) {
 		throw createRateLimitError(`Microsoft HTTP ${status}`);
 	}
 	if (status < 200 || status >= 300 || rawBody.trimStart().startsWith("<")) {
-		throw new Error(`Microsoft HTTP ${status}`);
+		const error = new Error(`Microsoft HTTP ${status}`);
+		// v51: only "request too big / malformed" answers are worth splitting.
+		error.splittable = status === 400 || status === 413 || status === 414;
+		throw error;
 	}
 	const parsed = JSON.parse(rawBody || "[]");
 	if (!Array.isArray(parsed) || parsed.length !== sub.length) {
-		throw new Error(`Microsoft Translate row mismatch: expected=${sub.length}, received=${Array.isArray(parsed) ? parsed.length : -1}`);
+		const error = new Error(`Microsoft Translate row mismatch: expected=${sub.length}, received=${Array.isArray(parsed) ? parsed.length : -1}`);
+		error.splittable = true;
+		throw error;
 	}
 	return parsed.map(item => String(item?.translations?.[0]?.text ?? "").replace(/\r\n?/g, "\n"));
 }
@@ -574,10 +591,25 @@ async function microsoftTranslateSubBatch(sub) {
 // v49 runs subBatches in parallel via Promise.all so a 120-row official batch (60+60) completes in 1 RTT just like Google.
 async function microsoftTranslate(text) {
 	const rows = (Array.isArray(text) ? text : [text]).map(item => String(item ?? ""));
-	const subBatches = chunkForMicrosoft(rows, 80, 4000);
-	if (subBatches.length === 1) return await microsoftTranslateSubBatch(subBatches[0]);
-	const parts = await Promise.all(subBatches.map(sub => microsoftTranslateSubBatch(sub)));
+	const subBatches = chunkForMicrosoft(rows, SETTINGS.MicrosoftBatchRows, SETTINGS.MicrosoftBatchChars);
+	if (subBatches.length === 1) return await microsoftTranslateAdaptive(subBatches[0]);
+	const parts = await Promise.all(subBatches.map(sub => microsoftTranslateAdaptive(sub)));
 	return parts.flat();
+}
+
+// v51: if Microsoft rejects a big batch as too large/malformed (400/413/414) or
+// returns the wrong number of rows, split it in half instead of failing the whole
+// caption. Rate limits, server errors and network errors are passed through.
+async function microsoftTranslateAdaptive(sub) {
+	try {
+		return await microsoftTranslateSubBatch(sub);
+	} catch (error) {
+		if (!error?.splittable || sub.length <= SETTINGS.MicrosoftSplitMinRows) throw error;
+		const middle = Math.ceil(sub.length / 2);
+		Console.warn(`YouTube v51 Microsoft batch of ${sub.length} rows failed (${error?.message ?? error}); splitting in half`);
+		const [first, second] = await Promise.all([microsoftTranslateAdaptive(sub.slice(0, middle)), microsoftTranslateAdaptive(sub.slice(middle))]);
+		return first.concat(second);
+	}
 }
 
 function normalizeTranslation(text) {
