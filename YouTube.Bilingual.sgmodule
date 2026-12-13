@@ -1,4 +1,4 @@
-#!name=YouTube 自动简中双语字幕 v51
+#!name=HeyYouTube双语字幕！
 #!desc=v51 微软翻译把整段字幕合成一两个大请求，不再同时开十几条连接，字幕出得更快、不和视频起播抢网；v50 精简模块参数并统一双翻译线路出口接管：移除冗余参数开关（默认常开原声双语字幕），将谷歌（translate.googleapis.com）与微软（edge.microsoft.com）两条字幕翻译线路统一收归「翻译出口策略」参数控制并自动兼容策略组名称大小写（不影响系统与电脑 Office 流量）；v49 对齐微软与谷歌单波全并发起播速度；v48 升级微软一步免鉴权接口与三层翻译保底链路；v47 一小时内视频完整逐句翻译、一小时以上限时补位；v45 零依赖起播自动弹字幕引擎；保留 v43 防谷歌 302 熔断与 v41 三语种断句模型
 #!author=Hey-sayiwanna
 #!homepage=https://github.com/Hey-sayiwanna/YouTube-Bilingual-Subtitles-Surge
